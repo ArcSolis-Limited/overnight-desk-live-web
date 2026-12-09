@@ -194,13 +194,36 @@ function RobinhoodPairing({ organizationId, turnkey, disabled }: {
 }
 
 
+function policyApprovalError(error: unknown) {
+  if (!(error instanceof Error)) return 'Turnkey could not submit the policy request.'
+  if (error.name === 'NotAllowedError' || error.name === 'AbortError') return 'Passkey approval did not complete. Try again.'
+  const message = error.message.split(' (Details:')[0]
+    .replace(/(?:Bearer|X-Stamp)\s+[^\s,;]+/gi, '[redacted]')
+    .replace(/[A-Za-z0-9+/_=-]{100,}/g, '[redacted]')
+    .slice(0, 240)
+  return message ? `Policy approval failed. ${message}` : 'Turnkey could not submit the policy request.'
+}
+
 function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typeof useTurnkey>; disabled: boolean }) {
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState('')
   const [notice, setNotice] = useState('')
   const [reviewed, setReviewed] = useState(false)
+  const { httpClient } = turnkey
   type Policies = Parameters<typeof turnkey.fetchOrCreatePolicies>[0]['policies']
   const [policies, setPolicies] = useState<Policies | null>(null)
+  type SavedPolicy = Awaited<ReturnType<NonNullable<typeof httpClient>['getPolicies']>>['policies'][number]
+  const [savedPolicies, setSavedPolicies] = useState<SavedPolicy[] | null>(null)
+  const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    if (!httpClient) return
+    let active = true
+    void httpClient.getPolicies({ organizationId: robinhoodPairing.organizationId }, StamperType.ApiKey)
+      .then(result => { if (active) setSavedPolicies(result.policies ?? []) })
+      .catch(() => { if (active) setNotice('Couldn’t check existing policies. Unlock the wallet manager again to continue.') })
+    return () => { active = false }
+  }, [httpClient, reload])
 
   useEffect(() => {
     let active = true
@@ -220,16 +243,25 @@ function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typ
   }, [])
 
   async function approve() {
-    if (!reviewed || !policies || turnkey.session?.organizationId !== robinhoodPairing.organizationId) return
+    if (!reviewed || !policies || !savedPolicies || !httpClient ||
+      turnkey.session?.organizationId !== robinhoodPairing.organizationId) return
     setBusy(true)
     setNotice('')
     try {
-      const result = await turnkey.fetchOrCreatePolicies({ organizationId: robinhoodPairing.organizationId,
-        policies, stampWith: StamperType.Passkey })
-      if (result.length !== policies.length || result.some(policy => !policy.policyId)) throw new Error('Incomplete policy approval')
-      setReceipt(JSON.stringify({ policyIds: result.map(policy => policy.policyId) }))
-    } catch {
-      setNotice('Turnkey couldn’t complete policy approval. Check that your wallet passkey is available and retry.')
+      const existing = policies.map(policy => savedPolicies.find(saved =>
+        saved.policyName === policy.policyName && saved.condition === policy.condition &&
+        saved.consensus === policy.consensus && saved.effect === policy.effect))
+      const missing = policies.filter((_, index) => !existing[index])
+      const created = missing.length
+        ? await httpClient.createPolicies({ organizationId: robinhoodPairing.organizationId, policies: missing }, StamperType.Passkey)
+        : { policyIds: [] }
+      const policyIds = [...existing.flatMap(policy => policy ? [policy.policyId] : []), ...created.policyIds]
+      if (policyIds.length !== policies.length || policyIds.some(id => !id)) throw new Error('Turnkey returned incomplete policy IDs.')
+      setReceipt(JSON.stringify({ policyIds }))
+    } catch (error) {
+      setNotice(policyApprovalError(error))
+      setSavedPolicies(null)
+      setReload(value => value + 1)
     } finally { setBusy(false) }
   }
 
@@ -251,7 +283,7 @@ function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typ
     </> : <>
       <Label className="check-field"><input type="checkbox" checked={reviewed} disabled={busy || disabled}
         onChange={event => setReviewed(event.currentTarget.checked)}/> I approve this signing scope</Label>
-      <Button type="button" disabled={busy || disabled || !reviewed || !policies} onClick={() => void approve()}>
+      <Button type="button" disabled={busy || disabled || !reviewed || !policies || !savedPolicies} onClick={() => void approve()}>
         {busy ? 'Approving…' : 'Approve Robinhood policy'}
       </Button>
     </>}
