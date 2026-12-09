@@ -1,3 +1,4 @@
+import { isAddress } from 'viem'
 import type { Candle } from './desk-tools'
 import type { Pool, Trade } from './workspace'
 
@@ -45,6 +46,20 @@ type PoolResponse = {
     transactions?: { m5?: { buys?: number; sells?: number } }
   }
   relationships?: { base_token?: { data?: { id?: string } } }
+}
+
+export async function fetchRobinhoodTokenPrice(token: string, signal: AbortSignal) {
+  const body = await readMarket('robinhood/tokens/' + token, signal)
+  return positive(body.data?.attributes?.price_usd)
+}
+
+export async function fetchRobinhoodPositionToken(pool: string, signal: AbortSignal) {
+  if (!/^0x[\da-f]{64}$/i.test(pool)) return null
+  const body = await readMarket('robinhood/pools/' + pool, signal)
+  const id = body.data?.relationships?.base_token?.data?.id
+  const address = typeof id === 'string' && id.startsWith('robinhood_') ? id.slice('robinhood_'.length) : ''
+  const price = positive(body.data?.attributes?.base_token_price_usd)
+  return isAddress(address, { strict: false }) && price ? { address, price } : null
 }
 
 export async function fetchPools(chain: Chain, signal: AbortSignal, address?: string): Promise<Pool[]> {

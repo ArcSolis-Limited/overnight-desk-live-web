@@ -79,7 +79,7 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .risk-fields input:not([type=checkbox]),.preset-editor input{background:var(--control);border:1px solid var(--line);border-radius:7px;min-width:0;padding:.45rem .55rem}
 .wallet-list{display:grid;grid-template-columns:1fr;gap:7px}.wallet-list>div{border:1px solid var(--line);padding:9px;border-radius:8px;font-size:.81rem}.wallet-address{display:block;overflow-wrap:anywhere;margin:5px 0;font-size:.78rem}
 .notice{color:var(--warn);border:1px solid var(--line);background:var(--warn-bg);border-radius:8px;padding:10px 12px;font-size:.85rem}
-.toast-stack{position:fixed;right:16px;bottom:16px;z-index:20;display:grid;gap:7px;width:min(360px,calc(100% - 32px))}
+.toast-stack{grid-area:2 / 1;align-self:end;justify-self:end;z-index:20;margin:0 16px 10px;display:grid;gap:7px;width:min(360px,calc(100% - 32px))}
 .desk-toast{border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--surface);border-radius:8px;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;box-shadow:0 8px 28px #0003}.desk-toast p{margin:0;font-size:.84rem}.desk-toast button{padding:2px 8px}
 .offline{margin-top:30px}.offline h1{margin-top:55px}
 [data-amplify-authenticator]{min-height:100vh;display:grid;place-items:center;--amplify-colors-background-primary:var(--surface);--amplify-colors-font-primary:var(--text);--amplify-colors-font-secondary:var(--muted);--amplify-colors-border-primary:var(--line);--amplify-colors-brand-primary-80:#bda7ff;--amplify-colors-brand-primary-90:#a692e5;--amplify-colors-brand-primary-100:#8f7cc7;--amplify-colors-font-inverse:#15101f}
@@ -143,4 +143,81 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .trade-panel:not([style*=height]) .trade-scroll{max-height:302px}
 @media(max-width:940px){.top-inner{grid-template-columns:1fr auto;row-gap:5px;padding-block:8px}.chain-menubar{grid-row:2;grid-column:1/-1;justify-self:center;max-width:100%;overflow:auto}.top-actions{grid-column:2}}
 @media(max-width:560px){.chain-menubar [data-slot=menubar-trigger]{padding-inline:6px}.chart-summary{gap:7px;flex-wrap:wrap}.chart-metrics{margin-left:auto}.chart-status{font-size:.65rem}.chart-card:not([style*=height]) .resizable-card-body{height:390px}}
+
 .policy-preview{max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.7rem}
+
+.desk-layout {
+  isolation: isolate;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+.desk-layout > .top, .desk-footer { position: relative; z-index: 40; }
+.desk-layout > .top { grid-area: 1 / 1; }
+.desk-scroll {
+  grid-area: 2 / 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.desk-footer {
+  grid-area: 3 / 1;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.desk-footer-inner {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.portfolio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  background: var(--background);
+  color: var(--muted);
+  font-weight: 500;
+}
+.portfolio-pill output {
+  border-left: 1px solid var(--line);
+  padding-left: 8px;
+  color: var(--text);
+  font-size: .8rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-launch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: .8rem;
+}
+.wallet-launch[aria-expanded=true] { background: var(--selected); color: var(--accent); }
+.panel.wallet-float {
+  grid-area: 2 / 1;
+  align-self: end;
+  justify-self: start;
+  z-index: 30;
+  width: min(410px, calc(100% - 24px));
+  max-height: calc(100% - 16px);
+  margin: 8px 12px 8px max(12px, calc((100% - 1720px) / 2 + 22px));
+  box-shadow: 0 12px 42px #0006;
+}
+.wallet-float[hidden] { display: none; }
+.wallet-float .resizable-card-body { overscroll-behavior: contain; }
+.wallet-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--surface);
+}
+.wallet-minimize { min-width: 30px; padding: 1px 7px; }

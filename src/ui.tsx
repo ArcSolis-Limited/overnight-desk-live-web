@@ -10,8 +10,8 @@ function slot<T extends 'button' | 'section' | 'div' | 'h2' | 'p' | 'label' | 'i
 
 export const Button = slot('button', 'button')
 export const Card = slot('section', 'card')
-export function ResizableCard({ resizeId, minHeight = 130, className, style, children, ...props }:
-  ComponentPropsWithoutRef<'section'> & { resizeId: string; minHeight?: number }) {
+export function ResizableCard({ resizeId, minHeight = 130, resizeFrom = 'bottom', className, style, children, ...props }:
+  ComponentPropsWithoutRef<'section'> & { resizeId: string; minHeight?: number; resizeFrom?: 'top' | 'bottom' }) {
   const key = 'overnight-live-panel-' + resizeId
   const panel = useRef<HTMLElement>(null)
   const drag = useRef<{ y: number; height: number } | null>(null)
@@ -23,28 +23,31 @@ export function ResizableCard({ resizeId, minHeight = 130, className, style, chi
     } catch { return undefined }
   })
   const activeHeight = height ?? initialHeight
+  const direction = resizeFrom === 'top' ? -1 : 1
   function resize(next: number) {
     const value = Math.max(minHeight, Math.min(1400, Math.round(next)))
     setHeight(value)
     try { localStorage.setItem(key, String(value)) } catch { /* This session still updates. */ }
   }
-  return <Card {...props} ref={panel} className={'resizable-card ' + (className ?? '')} style={{ ...style, height: activeHeight }}>
-    <div className="resizable-card-body">{children}</div>
-    <span className="panel-grip" role="separator" aria-label={'Resize ' + resizeId + ' panel'} aria-orientation="horizontal"
+  const grip = <span className="panel-grip" role="separator" aria-label={'Resize ' + resizeId + ' panel'} aria-orientation="horizontal"
       aria-valuemin={minHeight} aria-valuemax={1400} aria-valuenow={activeHeight} tabIndex={0}
       onPointerDown={event => {
         if (event.button !== 0) return
         drag.current = { y: event.clientY, height: panel.current?.offsetHeight ?? minHeight }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
-      onPointerMove={event => { if (drag.current) resize(drag.current.height + event.clientY - drag.current.y) }}
+      onPointerMove={event => { if (drag.current) resize(drag.current.height + direction * (event.clientY - drag.current.y)) }}
       onLostPointerCapture={() => { drag.current = null }}
       onKeyDown={event => {
         const delta = event.key === 'ArrowDown' ? 24 : event.key === 'ArrowUp' ? -24 : 0
         if (!delta && event.key !== 'Home' && event.key !== 'End') return
         event.preventDefault()
-        resize(event.key === 'Home' ? minHeight : event.key === 'End' ? 1400 : (panel.current?.offsetHeight ?? minHeight) + delta)
+        resize(event.key === 'Home' ? minHeight : event.key === 'End' ? 1400 : (panel.current?.offsetHeight ?? minHeight) + direction * delta)
       }}/>
+  return <Card {...props} ref={panel} className={'resizable-card ' + (className ?? '')} style={{ ...style, height: activeHeight }}>
+    {resizeFrom === 'top' && grip}
+    <div className="resizable-card-body">{children}</div>
+    {resizeFrom === 'bottom' && grip}
   </Card>
 }
 

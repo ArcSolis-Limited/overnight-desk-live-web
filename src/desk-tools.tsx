@@ -76,7 +76,10 @@ const walletConfigured = Boolean(import.meta.env.VITE_TURNKEY_ORGANIZATION_ID &&
 const robinhoodChain = '0x1237'
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletPanel({ wallet, theme, registerLock }: { wallet?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void }) {
+export function WalletPanel({ wallet, theme, registerLock, open, minimize }: {
+  wallet?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
+  open: boolean; minimize: () => void
+}) {
   const [connected, setConnected] = useState<{ address: string; chain: string; balance: string | null } | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -127,11 +130,16 @@ export function WalletPanel({ wallet, theme, registerLock }: { wallet?: string; 
     } finally { setBusy(false) }
   }
 
-  return <ResizableCard resizeId="wallets" className="panel desk-tool" id="wallet">
-    <div className="panel-head"><div><h2>Wallets</h2><p>Connect Phantom to check your Robinhood account and ETH balance.</p></div>
-      <Button onClick={() => void connect()} disabled={busy}>{connected ? 'Refresh Phantom' : 'Connect Phantom'}</Button></div>
+  return <ResizableCard resizeId="wallets" resizeFrom="top" className="panel desk-tool wallet-float"
+    id="wallet" hidden={!open} aria-labelledby="wallet-heading">
+    <div className="panel-head wallet-heading">
+      <h2 id="wallet-heading">Wallets</h2>
+      <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallets" title="Minimize wallets">−</Button>
+    </div>
     <div className="tool-body wallet-list">
       <div><strong>Phantom</strong>
+        <p>Connect Phantom to check your Robinhood account and ETH balance.</p>
+        <Button onClick={() => void connect()} disabled={busy}>{connected ? 'Refresh Phantom' : 'Connect Phantom'}</Button>
         {connected ? <><a className="wallet-address" href={'https://robinhoodchain.blockscout.com/address/' + connected.address}>{connected.address}</a>
           {connected.chain === robinhoodChain ? <p>{connected.balance === null ? 'Balance unavailable' : connected.balance + ' ETH'} · Robinhood Chain</p> :
             <Button disabled={busy} onClick={() => void connect(true)}>Switch to Robinhood Chain</Button>}</> : <p>Disconnected</p>}</div>
