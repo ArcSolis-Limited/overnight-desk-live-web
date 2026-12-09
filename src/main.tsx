@@ -1,11 +1,10 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Amplify, type ResourcesConfig } from 'aws-amplify'
-import { generateClient } from 'aws-amplify/data'
+import { Amplify } from 'aws-amplify'
+import { generateClient } from 'aws-amplify/api'
 import { Authenticator } from '@aws-amplify/ui-react'
 import '@aws-amplify/ui-react/styles.css'
 import './styles.css'
-import type { Schema } from '../amplify/data/resource'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -22,10 +21,18 @@ type Snapshot = {
   activity: { id: number; at: string; text: string }[]
 }
 
-const generated = import.meta.glob('../amplify_outputs.json', { eager: true, import: 'default' })
-const config = generated['../amplify_outputs.json'] as ResourcesConfig | undefined
-if (config) Amplify.configure(config)
-const client = config ? generateClient<Schema>() : null
+const endpoint = import.meta.env.VITE_DESK_GRAPHQL_URL
+const userPoolId = import.meta.env.VITE_DESK_USER_POOL_ID
+const userPoolClientId = import.meta.env.VITE_DESK_USER_POOL_CLIENT_ID
+const configured = Boolean(endpoint && userPoolId && userPoolClientId)
+if (configured) {
+  Amplify.configure({
+    Auth: { Cognito: { userPoolId, userPoolClientId, loginWith: { email: true } } },
+    API: { GraphQL: { endpoint, region: 'eu-west-2', defaultAuthMode: 'userPool' } }
+  })
+}
+const client = configured ? generateClient() : null
+const statusQuery = 'query RobinhoodStatus { robinhoodStatus }'
 const usd = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 const price = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumSignificantDigits: 4 })
 const time = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—'
@@ -46,10 +53,12 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await client!.queries.robinhoodStatus()
-        if (result.errors?.length) throw new Error('Unavailable')
+        const result = await client!.graphql<{ robinhoodStatus: string | null }>({
+          query: statusQuery, authMode: 'userPool'
+        })
+        if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
-          setData(result.data ? JSON.parse(result.data) : null)
+          setData(result.data?.robinhoodStatus ? JSON.parse(result.data.robinhoodStatus) : null)
           setError('')
         }
       } catch {
@@ -115,6 +124,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {config ? <Authenticator hideSignUp>{({ signOut }) => <Dashboard signOut={signOut}/>}</Authenticator> :
+  {configured ? <Authenticator hideSignUp>{({ signOut }) => <Dashboard signOut={signOut}/>}</Authenticator> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Amplify backend to load desk status.</p></main>}
 </StrictMode>)

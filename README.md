@@ -1,9 +1,13 @@
 # Overnight Desk Live frontend
 
-An Amplify Gen 2 dashboard for the Robinhood Chain execution desk. It reads the status snapshot from the separate [EC2 worker](https://github.com/ArcSolis-Limited/overnight-desk-live) using a Cognito-protected AppSync query. Operator accounts belong to the `DeskOperators` group. The site has no order or account-management controls.
+Amplify Gen 3 hosts this dashboard. An invite-only Cognito user pool and a read-only AppSync query connect it to the separate [EC2 worker](https://github.com/ArcSolis-Limited/overnight-desk-live). The site has no order controls.
 
-Run `npm ci`, `npm run typecheck`, and `npm run build` in this directory. Local builds without generated Amplify outputs show a setup screen.
+Deploy `deploy/dashboard-api.yml` through CloudFormation in the same AWS account and region as the worker's `overnight-desk-live-status` table. Use its outputs to set the deployment environment's public build variables:
 
-Connect the `main` branch to Amplify Hosting in the worker's AWS account and region. The build uses `amplify.yml` to generate configuration for the frontend and publish `dist/`. Use an approved Gen 2 build role. The template under `deploy/` documents the standard Amplify-managed build policy and requires explicit approval to provision.
+| Variable | Stack output |
+| --- | --- |
+| `VITE_DESK_GRAPHQL_URL` | `GraphqlEndpoint` |
+| `VITE_DESK_USER_POOL_ID` | `UserPoolId` |
+| `VITE_DESK_USER_POOL_CLIENT_ID` | `UserPoolClientId` |
 
-After deployment, create an operator account in the generated Cognito user pool and add it to the `DeskOperators` group. Self-registration is disabled. The existing `overnight-desk-live-status` table must be in the same account and region as the Amplify backend.
+Run `npm ci`, `npm run typecheck`, and `npm run build` before deployment. A local build without the three variables shows a setup screen. Create operator accounts in the user pool and add them to the `DeskOperators` group. Self-registration is disabled. Use `aws amplifygen3 deploy` from this directory to publish to the preview environment. The committed `amplify.jsonc` defines the build.

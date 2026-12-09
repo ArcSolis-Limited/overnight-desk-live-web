@@ -1,0 +1,8 @@
+{
+  "name": "overnight-desk-live-web",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": "dist"
+  }
+}
