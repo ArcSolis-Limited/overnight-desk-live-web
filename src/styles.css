@@ -226,3 +226,37 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .withdrawal-form { display: grid; gap: 12px; }
 .withdrawal-status { display: grid; gap: 8px; }
 .withdrawal-status code { font-size: .75rem; word-break: break-all; }
+
+/* Pool info panel styles */
+.pool-info-strip {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 11px;
+  border-bottom: 1px solid var(--line);
+  font-size: .76rem;
+  flex-wrap: wrap;
+}
+.pool-info-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pool-info-label {
+  color: var(--muted);
+}
+.pool-info-value {
+  font-weight: 600;
+  color: var(--text);
+}
+.pool-info-value.warn {
+  color: var(--warn);
+}
+.pool-info-countdown {
+  color: var(--warn);
+  font-weight: 600;
+  font-size: .73rem;
+  padding: 2px 8px;
+  background: var(--warn-bg);
+  border-radius: 4px;
+}

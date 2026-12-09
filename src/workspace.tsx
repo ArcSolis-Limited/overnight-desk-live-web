@@ -3,7 +3,7 @@ import { Button, ResizableCard, Input, Label, Table, TableHeader, TableBody, Tab
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 
-export type Pool = { name: string; pool: string; price: number; marketCap?: number | null; symbol?: string; image?: string; liquidity: number; buys?: number; sells?: number; stage?: string }
+export type Pool = { name: string; pool: string; price: number; marketCap?: number | null; symbol?: string; image?: string; liquidity: number; buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string }
 export type Position = { name: string; pool?: string; spent: string; openedAt: string }
 export type Pending = { side: string; hash: string; label: string; pool?: string; created: number }
 export type Trade = { id: string; at: string; side: 'buy' | 'sell'; hash: string; amount: number | null; usd: number | null; tokenPrice?: number | null; maker: string | null }
@@ -20,6 +20,47 @@ export const time = (value: string | null) => value ? new Date(value).toLocaleSt
 const short = (value: string) => value.slice(0, 6) + '…' + value.slice(-4)
 const quantity = new Intl.NumberFormat('en', { maximumSignificantDigits: 6 })
 
+/** Format pool age as human-readable string */
+export function formatPoolAge(createdAt?: string): { text: string; isReady: boolean; qualifiesIn?: string } {
+  if (!createdAt) return { text: 'Unknown age', isReady: true }
+  const created = Date.parse(createdAt)
+  if (!Number.isFinite(created)) return { text: 'Unknown age', isReady: true }
+  
+  const ageMs = Date.now() - created
+  const ageMinutes = Math.floor(ageMs / 60000)
+  const POOL_MIN_AGE_MINUTES = 5 // Standard pool age threshold
+  
+  if (ageMinutes < POOL_MIN_AGE_MINUTES) {
+    const remainingSec = (POOL_MIN_AGE_MINUTES * 60) - Math.floor(ageMs / 1000)
+    const mins = Math.floor(remainingSec / 60)
+    const secs = remainingSec % 60
+    return { 
+      text: `${ageMinutes}m old`, 
+      isReady: false, 
+      qualifiesIn: `Qualifies in ${mins}m ${secs}s` 
+    }
+  }
+  
+  if (ageMinutes < 60) return { text: `${ageMinutes}m old`, isReady: true }
+  const hours = Math.floor(ageMinutes / 60)
+  if (hours < 24) return { text: `${hours}h old`, isReady: true }
+  const days = Math.floor(hours / 24)
+  return { text: `${days}d old`, isReady: true }
+}
+
+/** Derive fee tier from pool name (e.g., "TOKEN-ETH-1%" => 100 bps) */
+export function deriveFeeFromName(name: string): number | undefined {
+  const match = name.match(/(\d+(?:\.\d+)?)\s*%$/)
+  if (match) return Math.round(parseFloat(match[1]) * 100)
+  return undefined
+}
+
+/** Get fee percentage display string */
+export function formatFeeBps(feeBps?: number): string {
+  if (!feeBps) return '—'
+  return feeBps >= 100 ? `${feeBps / 100}%` : `${feeBps} bps`
+}
+
 export function readPreference(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
@@ -29,7 +70,7 @@ export function writePreference(key: string, value: string) {
 
 type Side = 'buy' | 'sell'
 const defaults: Record<Side, string[]> = { buy: ['0.001', '0.005', '0.01', '0.02'], sell: ['10', '25', '50', '100'] }
-const validAmount = (value: string, side: Side) => /^\d+(\.\d{1,8})?$/.test(value) && Number(value) > 0 &&
+const validAmount = (value: string, side: Side) => /^\d+(?:\.\d{1,8})?$/.test(value) && Number(value) > 0 &&
   Number(value) <= (side === 'sell' ? 100 : 1_000_000)
 function initialPresets() {
   try {
@@ -149,7 +190,7 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
         <TableCell>{trade.maker && chain.explorer ? <a href={chain.explorer + '/address/' + trade.maker}>{short(trade.maker)}</a> : trade.maker ? short(trade.maker) : '—'}</TableCell>
         <TableCell>{chain.explorer ? <a href={chain.explorer + '/tx/' + trade.hash} target="_blank" rel="noreferrer">View ↗</a> : short(trade.hash)}</TableCell></TableRow>
       })}</TableBody>
-    </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool’s market trades.'}</p>)}
+    </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool\'s market trades.'}</p>)}
     {tab === 'positions' && (position ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
       <TableBody><TableRow><TableHead scope="row">{position.name}</TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
       <p className="empty">No open position for {pool?.name ?? 'this pool'}.</p>)}

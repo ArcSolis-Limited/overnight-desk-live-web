@@ -3,7 +3,7 @@ import { Button, ResizableCard, Input, Label } from './ui'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
-import { compactUSD, price, type Pool } from './workspace'
+import { compactUSD, price, type Pool, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
 import { WithdrawalPanel, type WithdrawalStatus } from './withdrawal-panel'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
@@ -29,7 +29,7 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
     setSaving(true)
     setNotice('')
     try { await save(next); setNotice('Settings saved.'); notify?.('Risk settings saved') }
-    catch { setNotice('Couldn’t save settings. Refresh to check for changes before trying again.') }
+    catch { setNotice('Couldn\'t save settings. Refresh to check for changes before trying again.') }
     finally { setSaving(false) }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -108,6 +108,39 @@ function aggregate(candles: Candle[], interval: number): Candle[] {
   return [...grouped.values()]
 }
 
+/** Pool info display showing age, fee, tickSpacing, and stage reason */
+function PoolInfoPanel({ pool, stage }: { pool?: Pool; stage?: string }) {
+  const ageInfo = formatPoolAge(pool?.createdAt)
+  const feeBps = pool?.feeBps ?? deriveFeeFromName(pool?.name ?? '')
+  const tickSpacing = pool?.tickSpacing
+  
+  return <div className="pool-info-strip">
+    <div className="pool-info-item">
+      <span className="pool-info-label">Age</span>
+      <span className={'pool-info-value' + (!ageInfo.isReady ? ' warn' : '')}>
+        {ageInfo.isReady ? '✓ ready' : ageInfo.text}
+      </span>
+    </div>
+    <div className="pool-info-item">
+      <span className="pool-info-label">Fee</span>
+      <span className="pool-info-value">{formatFeeBps(feeBps)}</span>
+    </div>
+    {tickSpacing && <div className="pool-info-item">
+      <span className="pool-info-label">Tick spacing</span>
+      <span className="pool-info-value">{tickSpacing}</span>
+    </div>}
+    {stage && <div className="pool-info-item">
+      <span className="pool-info-label">Status</span>
+      <span className={'pool-info-value' + (stage !== 'running' ? ' warn' : '')}>
+        {stage === 'running' ? 'Trading' : stage}
+      </span>
+    </div>}
+    {!ageInfo.isReady && ageInfo.qualifiesIn && <div className="pool-info-countdown">
+      {ageInfo.qualifiesIn}
+    </div>}
+  </div>
+}
+
 export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, status, refresh }: {
   pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
   measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; status: string; refresh: () => void
@@ -140,6 +173,7 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
   }, [ready, candles, interval, pool, theme, measure])
   const headline = measure === 'cap' ? pool?.marketCap : pool?.price
   const label = measure === 'cap' ? 'Market cap' : 'Price'
+  
   return <ResizableCard className="panel chart-card" id="chart" resizeId="chart" minHeight={245}>
     <div className="chart-summary">
       <div className="chart-identity">
@@ -156,9 +190,15 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
       <span className={'pill chart-status ' + (status === 'running' ? 'good' : '')}>{status}</span>
       <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
     </div>
+    <PoolInfoPanel pool={pool} stage={pool?.stage}/>
     <div className="chart-toolbar">
       <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
-        {pools.length ? pools.map(item => <option key={item.pool} value={item.pool}>{item.name}</option>) : <option value="">No pools</option>}
+        {pools.length ? pools.map(item => {
+          const ageInfo = formatPoolAge(item.createdAt)
+          return <option key={item.pool} value={item.pool}>
+            {item.name} {!ageInfo.isReady ? `(${ageInfo.text})` : ''}
+          </option>
+        }) : <option value="">No pools</option>}
       </select>
       <div role="group" aria-label="Candle interval">
         {[5, 15, 30, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
