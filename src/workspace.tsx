@@ -1,15 +1,20 @@
 import { useState, type FormEvent } from 'react'
-import { Button, Card, Input, Label, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui'
+import { Button, ResizableCard, Input, Label, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui'
 
-export type Pool = { name: string; pool: string; price: number; liquidity: number; buys?: number; sells?: number; stage?: string }
+import { capMultiplier, type Chain, type Measure } from './markets'
+
+export type Pool = { name: string; pool: string; price: number; marketCap?: number | null; symbol?: string; image?: string; liquidity: number; buys?: number; sells?: number; stage?: string }
 export type Position = { name: string; pool?: string; spent: string; openedAt: string }
 export type Pending = { side: string; hash: string; label: string; pool?: string; created: number }
-export type Trade = { id: string; at: string; side: 'buy' | 'sell'; hash: string; amount: number | null; usd: number | null; maker: string | null }
+export type Trade = { id: string; at: string; side: 'buy' | 'sell'; hash: string; amount: number | null; usd: number | null; tokenPrice?: number | null; maker: string | null }
 export type TradeData = Record<string, { trades: Trade[]; checkedAt: string }>
 export type Activity = { id: number; at: string; text: string }
 
 export const explorer = 'https://robinhoodchain.blockscout.com'
 export const usd = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
+export const compactUSD = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 })
+const marketValue = (value: number | null | undefined, measure: Measure) => value && Number.isFinite(value) && value > 0
+  ? (measure === 'cap' ? compactUSD : price).format(value) : '—'
 export const price = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumSignificantDigits: 4 })
 export const time = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—'
 const short = (value: string) => value.slice(0, 6) + '…' + value.slice(-4)
@@ -35,21 +40,22 @@ function initialPresets() {
   } catch { return defaults }
 }
 
-export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
-  pool?: Pool; position: Position | null; mode: 'shadow' | 'live'; wallet?: string; notify: (text: string) => void
+export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, measure }: {
+  pool?: Pool; position: Position | null; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; notify: (text: string) => void; chain: Chain; measure: Measure
 }) {
   const [side, setSide] = useState<Side>('buy')
   const [orderType, setOrderType] = useState<'market' | 'limit'>('market')
   const [amount, setAmount] = useState('')
-  const [limit, setLimit] = useState('')
-  const [draft, setDraft] = useState('')
+  const [limits, setLimits] = useState({ cap: '', price: '' })
+  const limit = limits[measure]
+  const [draft, setDraft] = useState<{ text: string; measure: Measure }>()
   const [presets, setPresets] = useState(initialPresets)
   const [editing, setEditing] = useState(false)
   const [values, setValues] = useState<string[]>([])
   const [presetError, setPresetError] = useState('')
   function selectSide(next: Side) {
     if (next === side) return
-    setSide(next); setAmount(''); setDraft(''); setEditing(false); setPresetError('')
+    setSide(next); setAmount(''); setDraft(undefined); setEditing(false); setPresetError('')
   }
   function savePresets(event: FormEvent) {
     event.preventDefault()
@@ -58,15 +64,15 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
     setPresets(next); writePreference('overnight-live-amounts', JSON.stringify(next)); setEditing(false); setPresetError('')
     notify('Amount presets saved')
   }
-  const unit = side === 'buy' ? 'ETH' : '% of position'
+  const unit = side === 'buy' ? chain.ticker : '% of position'
   const formValid = validAmount(amount, side) && (orderType === 'market' || Number(limit) > 0)
-  return <Card className="panel execution" aria-label="Execution ticket">
-    <div className="panel-head"><h2>Execution</h2><span className="pill">{mode === 'shadow' ? 'Shadow' : 'Live worker'}</span></div>
+  return <ResizableCard resizeId="execution" className="panel execution" aria-label="Execution ticket">
+    <div className="panel-head"><h2>Execution</h2><span className="pill">{mode === 'live' ? 'Live worker' : mode === 'shadow' ? 'Awaiting live signer' : 'Market data only'}</span></div>
     <div className="execution-body">
       <dl className="position-strip">
         <div><dt>Invested</dt><dd>{position ? position.spent + ' ETH eq.' : '—'}</dd></div>
         <div><dt>Position</dt><dd>{position ? 'Open' : 'Flat'}</dd></div>
-        <div><dt>Market</dt><dd>{pool ? price.format(pool.price) : '—'}</dd></div>
+        <div><dt>{measure === 'cap' ? 'Market cap' : 'Price'}</dt><dd>{marketValue(measure === 'cap' ? pool?.marketCap : pool?.price, measure)}</dd></div>
       </dl>
       <div className="segments trade-side" aria-label="Order side">
         <Button className="buy-segment" aria-pressed={side === 'buy'} onClick={() => selectSide('buy')}>Buy</Button>
@@ -75,26 +81,26 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
       {!editing && <form onSubmit={event => {
         event.preventDefault()
         if (!formValid || !pool) return
-        const message = `${side === 'buy' ? 'Buy' : 'Sell'} ${amount} ${unit} · ${pool.name} · ${orderType === 'limit' ? 'Limit at ' + price.format(Number(limit)) : 'Market draft'}`
-        setDraft(message); notify('Order draft prepared')
+        const message = `${side === 'buy' ? 'Buy' : 'Sell'} ${amount} ${unit} · ${pool.name} · ${orderType === 'limit' ? 'Limit at ' + marketValue(Number(limit), measure) + (measure === 'cap' ? ' market cap' : '') : 'Market draft'}`
+        setDraft({ text: message, measure }); notify('Order draft prepared')
       }}>
         <div className="segments order-type" aria-label="Order type">
-          <Button type="button" aria-pressed={orderType === 'market'} onClick={() => { setOrderType('market'); setDraft('') }}>Market</Button>
-          <Button type="button" aria-pressed={orderType === 'limit'} onClick={() => { setOrderType('limit'); setDraft('') }}>Limit</Button>
+          <Button type="button" aria-pressed={orderType === 'market'} onClick={() => { setOrderType('market'); setDraft(undefined) }}>Market</Button>
+          <Button type="button" aria-pressed={orderType === 'limit'} onClick={() => { setOrderType('limit'); setDraft(undefined) }}>Limit</Button>
         </div>
         <Label className="amount-field"><span>Amount</span><Input aria-label={`Amount in ${unit}`} inputMode="decimal" value={amount}
-          placeholder="0" onChange={e => { setAmount(e.target.value); setDraft('') }}/><span>{unit}</span></Label>
+          placeholder="0" onChange={e => { setAmount(e.target.value); setDraft(undefined) }}/><span>{unit}</span></Label>
         <div className="amount-presets" aria-label="Amount presets">
           {presets[side].map((value, i) => <Button type="button" key={i} aria-pressed={amount === value}
-            onClick={() => { setAmount(value); setDraft('') }}>{value}{side === 'sell' ? '%' : ''}</Button>)}
+            onClick={() => { setAmount(value); setDraft(undefined) }}>{value}{side === 'sell' ? '%' : ''}</Button>)}
           <Button type="button" onClick={() => { setValues([...presets[side]]); setEditing(true) }}>Edit</Button>
         </div>
-        {orderType === 'limit' && <Label className="amount-field limit-field"><span>Limit price</span>
-          <Input aria-label="Limit price USD" type="number" min="0" step="any" value={limit} placeholder="0.00"
-            onChange={e => { setLimit(e.target.value); setDraft('') }}/><span>USD</span></Label>}
+        {orderType === 'limit' && <Label className="amount-field limit-field"><span>{measure === 'cap' ? 'Limit market cap' : 'Limit price'}</span>
+          <Input aria-label={measure === 'cap' ? 'Limit market cap USD' : 'Limit price USD'} type="number" min="0" step="any" value={limit} placeholder="0.00"
+            onChange={e => { setLimits({ ...limits, [measure]: e.target.value }); setDraft(undefined) }}/><span>USD</span></Label>}
         <Button className="draft-action" type="submit" disabled={!pool || !formValid}>Review {side} draft</Button>
         <p className="rail-note">Drafts are for review. Automated execution is handled by the desk worker.</p>
-        {draft && <p className="draft-result" role="status">{draft}. No order placed.</p>}
+        {draft?.measure === measure && <p className="draft-result" role="status">{draft.text}. No order placed.</p>}
       </form>}
       {editing && <form onSubmit={savePresets} className="preset-editor">
         <h3>Edit {side} presets</h3>
@@ -106,20 +112,21 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
         {presetError && <p role="alert">{presetError}</p>}
         <Button type="submit">Save presets</Button> <Button type="button" onClick={() => setEditing(false)}>Cancel</Button>
       </form>}
-      <div className="rail-signer"><span>Execution signer</span><strong>{wallet ? <a href={explorer + '/address/' + wallet}>{short(wallet)} · AWS KMS</a> : 'Waiting for worker'}</strong></div>
+      <div className="rail-signer"><span>Execution signer</span><strong>{wallet ? <a href={chain.explorer + '/address/' + wallet}>{short(wallet)}</a> : 'Waiting for worker'}</strong></div>
     </div>
-  </Card>
+  </ResizableCard>
 }
 
-export function TradePanel({ pool, market, position, pending, activity, mode, wallet }: {
+export function TradePanel({ pool, market, position, pending, activity, mode, wallet, chain, measure }: {
   pool?: Pool; market?: { trades: Trade[]; checkedAt: string }; position: Position | null;
-  pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live'; wallet?: string
+  pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; chain: Chain; measure: Measure
 }) {
   const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity'>('trades')
   const [filter, setFilter] = useState<'all' | 'buy' | 'sell' | 'mine'>('all')
+  const multiplier = capMultiplier(pool)
   const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
     (filter === 'mine' && wallet && trade.maker?.toLowerCase() === wallet.toLowerCase()))
-  return <Card className="panel trade-panel" id="activity">
+  return <ResizableCard resizeId="trades" className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
         {(['trades', 'positions', 'orders', 'activity'] as const).map(value =>
@@ -131,12 +138,17 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
       </div>}
     </div>
     {tab === 'trades' && (trades.length > 0 ? <div className="trade-scroll table-wrap"><Table>
-      <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>Side</TableHead><TableHead>Token amount</TableHead><TableHead>Total USD</TableHead><TableHead>Maker</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
-      <TableBody>{trades.map(trade => <TableRow key={trade.id}><TableCell>{time(trade.at)}</TableCell><TableCell className={'side-' + trade.side}>{trade.side}</TableCell>
+      <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>Side</TableHead><TableHead title={measure === 'cap' ? 'Estimated using current circulating supply' : 'Token execution price in USD'}>{measure === 'cap' ? 'Market cap' : 'Price'}</TableHead><TableHead>Token amount</TableHead><TableHead>Total USD</TableHead><TableHead>Maker</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
+      <TableBody>{trades.map(trade => {
+        const unitPrice = trade.tokenPrice ?? (trade.usd && trade.amount ? trade.usd / trade.amount : null)
+        const shown = measure === 'price' ? unitPrice : unitPrice && multiplier ? unitPrice * multiplier : null
+        return <TableRow key={trade.id}><TableCell>{time(trade.at)}</TableCell><TableCell className={'side-' + trade.side}>{trade.side}</TableCell>
+        <TableCell>{marketValue(shown, measure)}</TableCell>
         <TableCell>{trade.amount === null ? '—' : quantity.format(trade.amount)}</TableCell>
         <TableCell>{trade.usd === null ? '—' : price.format(trade.usd)}</TableCell>
-        <TableCell>{trade.maker ? <a href={explorer + '/address/' + trade.maker}>{short(trade.maker)}</a> : '—'}</TableCell>
-        <TableCell><a href={explorer + '/tx/' + trade.hash} target="_blank" rel="noreferrer">View ↗</a></TableCell></TableRow>)}</TableBody>
+        <TableCell>{trade.maker && chain.explorer ? <a href={chain.explorer + '/address/' + trade.maker}>{short(trade.maker)}</a> : trade.maker ? short(trade.maker) : '—'}</TableCell>
+        <TableCell>{chain.explorer ? <a href={chain.explorer + '/tx/' + trade.hash} target="_blank" rel="noreferrer">View ↗</a> : short(trade.hash)}</TableCell></TableRow>
+      })}</TableBody>
     </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool’s market trades.'}</p>)}
     {tab === 'positions' && (position ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
       <TableBody><TableRow><TableHead scope="row">{position.name}</TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
@@ -152,5 +164,5 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
         {hash && <a href={explorer + '/tx/' + hash} target="_blank" rel="noreferrer">View transaction ↗</a>}
       </div></li>
     })}</ol> : <p className="empty">No worker events recorded yet.</p>)}
-  </Card>
+  </ResizableCard>
 }

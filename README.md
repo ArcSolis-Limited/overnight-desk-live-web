@@ -17,3 +17,11 @@ Run `npm ci`, `npm run typecheck`, and `npm run build` before deployment. A loca
 Set `VITE_TURNKEY_ORGANIZATION_ID` and `VITE_TURNKEY_AUTH_PROXY_CONFIG_ID` as public Amplify build variables. Configure the deployed frontend origin and enable email OTP and passkeys in the Turnkey Wallet Kit configuration. Cognito still gates access to the desk. Operators unlock their separate Turnkey wallet account inside the desk. Keep Turnkey API private keys out of frontend build variables.
 
 **Trading wallets** supports generating EVM and Solana wallets, importing a recovery phrase or private key through Turnkey’s embedded dialog, and exporting with a registered wallet passkey. The EC2 signer remains separately configured.
+
+## Markets and notifications
+
+The centered network menubar selects Arc, Base, BNB, Ethereum, Elysium, or Robinhood. Robinhood uses the worker snapshot. The other networks use GeckoTerminal market data and currently have no execution worker attached. The Wallets panel manages shared desk credentials.
+
+Market cap is the default across the chart, execution ticket and trade tape. Where available, historical market cap is estimated using the reported current circulating market cap divided by current token price. Missing market cap is displayed as unavailable. Switching the chart control updates the same display preference in each panel.
+
+The bell controls in-app toasts for confirmed worker fills, delayed on-chain transactions, execution halts and reconciliation requests, saved risk or preset settings, and prepared order drafts. Telegram delivery is managed separately by the worker.

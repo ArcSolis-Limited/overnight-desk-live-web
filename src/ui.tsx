@@ -1,5 +1,5 @@
 // React adapters for the shadcn/ui slots used by the paper desk.
-import { forwardRef, type ComponentPropsWithoutRef, type ElementRef, type ElementType } from 'react'
+import { forwardRef, useRef, useState, type ComponentPropsWithoutRef, type ElementRef, type ElementType } from 'react'
 
 function slot<T extends 'button' | 'section' | 'div' | 'h2' | 'p' | 'label' | 'input' | 'table' | 'thead' | 'tbody' | 'tr' | 'th' | 'td'>(tag: T, name: string) {
   return forwardRef<ElementRef<T>, ComponentPropsWithoutRef<T>>(({ className, ...props }, ref) => {
@@ -10,6 +10,44 @@ function slot<T extends 'button' | 'section' | 'div' | 'h2' | 'p' | 'label' | 'i
 
 export const Button = slot('button', 'button')
 export const Card = slot('section', 'card')
+export function ResizableCard({ resizeId, minHeight = 130, className, style, children, ...props }:
+  ComponentPropsWithoutRef<'section'> & { resizeId: string; minHeight?: number }) {
+  const key = 'overnight-live-panel-' + resizeId
+  const panel = useRef<HTMLElement>(null)
+  const drag = useRef<{ y: number; height: number } | null>(null)
+  const [height, setHeight] = useState<number>()
+  const [initialHeight] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(key))
+      return saved >= minHeight && saved <= 1400 ? saved : undefined
+    } catch { return undefined }
+  })
+  const activeHeight = height ?? initialHeight
+  function resize(next: number) {
+    const value = Math.max(minHeight, Math.min(1400, Math.round(next)))
+    setHeight(value)
+    try { localStorage.setItem(key, String(value)) } catch { /* This session still updates. */ }
+  }
+  return <Card {...props} ref={panel} className={'resizable-card ' + (className ?? '')} style={{ ...style, height: activeHeight }}>
+    <div className="resizable-card-body">{children}</div>
+    <span className="panel-grip" role="separator" aria-label={'Resize ' + resizeId + ' panel'} aria-orientation="horizontal"
+      aria-valuemin={minHeight} aria-valuemax={1400} aria-valuenow={activeHeight} tabIndex={0}
+      onPointerDown={event => {
+        if (event.button !== 0) return
+        drag.current = { y: event.clientY, height: panel.current?.offsetHeight ?? minHeight }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={event => { if (drag.current) resize(drag.current.height + event.clientY - drag.current.y) }}
+      onLostPointerCapture={() => { drag.current = null }}
+      onKeyDown={event => {
+        const delta = event.key === 'ArrowDown' ? 24 : event.key === 'ArrowUp' ? -24 : 0
+        if (!delta && event.key !== 'Home' && event.key !== 'End') return
+        event.preventDefault()
+        resize(event.key === 'Home' ? minHeight : event.key === 'End' ? 1400 : (panel.current?.offsetHeight ?? minHeight) + delta)
+      }}/>
+  </Card>
+}
+
 export const CardHeader = slot('div', 'card-header')
 export const CardTitle = slot('h2', 'card-title')
 export const CardDescription = slot('p', 'card-description')

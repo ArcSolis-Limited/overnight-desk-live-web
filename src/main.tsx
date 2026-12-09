@@ -8,8 +8,11 @@ import './styles.css'
 import { Button, ThemeSwitcher, Toast as ToastSurface, type ThemePreference } from './ui'
 import { PoolChart, RiskPanel, WalletPanel, type ChartData, type Limits, type Risk } from './desk-tools'
 
-import { ExecutionTicket, TradePanel, price, usd, time, readPreference, writePreference,
+import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
   type Activity, type Pending, type Pool, type Position, type TradeData } from './workspace'
+
+import { AlertBell, ChainMenubar } from './terminal-controls'
+import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -98,6 +101,21 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   const [data, setData] = useState<Snapshot | null>(null)
   const [risk, setRisk] = useState<Risk | null>(null)
   const [selectedPool, setSelectedPool] = useState('')
+  const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
+  const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
+  const [publicPools, setPublicPools] = useState<{ chain: string; rows: Pool[]; failed?: boolean }>()
+  const [publicDetails, setPublicDetails] = useState<{ key: string; data: Awaited<ReturnType<typeof fetchPoolDetails>> }>()
+  const [metadata, setMetadata] = useState<Pool>()
+  const robinhood = chain.id === 'robinhood'
+  const visiblePools = robinhood ? data?.pools ?? [] : publicPools?.chain === chain.id ? publicPools.rows : []
+  const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
+  const pool = basePool && metadata?.pool === basePool.pool && robinhood
+    ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
+    : basePool
+  const poolAddress = basePool?.pool
+  const detailsKey = chain.id + ':' + poolAddress
+  const activity = robinhood ? data?.activity ?? [] : []
+  const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [version, refresh] = useState(0)
@@ -129,6 +147,44 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     return () => { stale = true; clearTimeout(timer) }
   }, [version])
 
+  useEffect(() => {
+    if (robinhood) return
+    const controller = new AbortController()
+    async function load() {
+      try {
+        const rows = await fetchPools(chain, controller.signal)
+        if (!controller.signal.aborted) setPublicPools({ chain: chain.id, rows })
+      } catch {
+        if (!controller.signal.aborted) setPublicPools(previous => ({
+          chain: chain.id, rows: previous?.chain === chain.id ? previous.rows : [], failed: true
+        }))
+      }
+    }
+    void load()
+    const timer = setInterval(load, 60_000)
+    return () => { controller.abort(); clearInterval(timer) }
+  }, [chain, robinhood, version])
+
+  useEffect(() => {
+    if (!poolAddress) return
+    const controller = new AbortController()
+    const address = poolAddress
+    async function load() {
+      if (robinhood) {
+        try {
+          const [found] = await fetchPools(chain, controller.signal, address)
+          if (!controller.signal.aborted) setMetadata(found)
+        } catch { /* Worker data still renders if the public metadata feed is down. */ }
+      } else {
+        const data = await fetchPoolDetails(chain, address, controller.signal)
+        if (!controller.signal.aborted) setPublicDetails({ key: detailsKey, data })
+      }
+    }
+    void load()
+    const timer = setInterval(load, 60_000)
+    return () => { controller.abort(); clearInterval(timer) }
+  }, [chain, detailsKey, poolAddress, robinhood, version])
+
   async function saveRisk(settings: Risk) {
     const result = await client!.graphql({ query: riskMutation, variables: { settings }, authMode: 'userPool' })
     if (!('data' in result) || result.errors?.length || !result.data?.saveRobinhoodRisk) throw new Error('Risk save failed')
@@ -141,60 +197,62 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     const newest = data.activity[0]?.id ?? 0
     if (lastActivity.current !== null) {
       data.activity.filter(event => event.id > lastActivity.current! &&
-        /^(?:SHADOW (?:BUY|SELL)|(?:BUY|SELL) confirmed|.*Execution halted)/i.test(event.text))
+        /^(?:(?:BUY|SELL) confirmed|Transaction still pending|Confirmations need manual reconciliation|.*Execution halted)/i.test(event.text))
         .slice(0, 3).reverse().forEach(event => notify(event.text.split('\n')[0]))
     }
     lastActivity.current = newest
   }, [data, notify])
 
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
-  const status = delayed ? 'Stale snapshot' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
-  const pool = data?.pools.find(row => row.pool === selectedPool) ?? data?.pools[0]
-  const position = data?.position && (data.position.pool ? data.position.pool === pool?.pool : data.position.name === pool?.name)
+  const status = robinhood
+    ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
+    : publicPools?.chain !== chain.id ? 'Connecting' : publicPools.failed ? 'Feed unavailable' : 'Market data'
+  const position = robinhood && data?.mode === 'live' && data?.position && (data.position.pool ? data.position.pool === pool?.pool : data.position.name === pool?.name)
     ? data.position : null
-  const pending = data?.pending && data.pending.pool === pool?.pool ? data.pending : null
+  const pending = robinhood && data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
 
   return <>
-    <header className="top"><div className="shell top-inner"><Brand/><div className="top-actions">
-      <a href="#chart">Chart</a><a href="#activity">Trades</a><a href="#risk">Risk</a>
+    <header className="top"><div className="shell top-inner"><Brand/>
+      <ChainMenubar chain={chain} onChange={next => {
+        if (next.id === chain.id) return
+        setSelectedPool('')
+        setChain(next)
+        writePreference('overnight-live-chain', next.id)
+      }}/>
+      <div className="top-actions">
       <ThemeSwitcher value={preference} onChange={choose}/>
-      <Button aria-pressed={toastsEnabled} onClick={() => {
+      <AlertBell enabled={toastsEnabled} toggle={() => {
         const enabled = !toastsEnabled
         setToastsEnabled(enabled); writePreference(toastKey, enabled ? 'on' : 'off')
         if (!enabled) setToasts([])
         else setToasts([{ id: ++nextToastId.current, text: 'Toast notifications turned on' }])
-      }}>Toasts {toastsEnabled ? 'on' : 'off'}</Button>
+      }}/>
       <Button onClick={() => void Promise.resolve(lockWallet.current?.()).finally(() => signOut?.()).catch(() => {})}>Sign out</Button>
     </div></div></header>
     <main className="shell">
-      <section className="market-bar">
-        <div><h1>{pool?.name ?? 'Robinhood Chain'}</h1><div className="market-meta">
-          <span>Robinhood Chain</span>
-          {pool && <><span>Price <b>{price.format(pool.price)}</b></span><span>Liquidity <b>{usd.format(pool.liquidity)}</b></span>
-            <span>5m trades <b>{pool.buys ?? '—'} buys / {pool.sells ?? '—'} sells</b></span></>}
-        </div></div>
-        <div className="heading-actions"><span className={'pill ' + (status === 'running' ? 'good' : '')}>{status}</span>
-          <Button onClick={() => refresh(v => v + 1)}>Refresh</Button></div>
-      </section>
-      {error && <p className="notice" role="status">{error}</p>}
-      {!error && !data && <p className="notice" role="status">{loading ? 'Loading worker status…' : 'Waiting for the first worker snapshot.'}</p>}
-      {data && <>
-        {data.issue && <p className="notice" role="status">{data.issue}</p>}
-        <div className="terminal-grid">
-          <div className="terminal-market">
-            <PoolChart pools={data.pools} selected={selectedPool} choose={setSelectedPool} charts={data.chartData} theme={theme}/>
-            <TradePanel pool={pool} market={pool && data.tradeData?.[pool.pool]} position={position} pending={pending}
-              activity={data.activity} mode={data.mode} wallet={data.wallet}/>
-            <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
-              <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>
-          </div>
-          <aside className="terminal-rail" aria-label="Execution and desk controls">
-            <ExecutionTicket key={pool?.pool} pool={pool} position={position} mode={data.mode} wallet={data.wallet} notify={notify}/>
-            <RiskPanel current={risk} applied={data.risk} limits={data.limits} shadow={data.mode === 'shadow'} save={saveRisk} notify={notify}/>
-            <WalletPanel wallet={data.wallet} theme={theme} registerLock={registerWalletLock}/>
-          </aside>
+      {robinhood && error && <p className="notice" role="status">{error}</p>}
+      {robinhood && data?.issue && <p className="notice" role="status">{data.issue}</p>}
+      <div className="terminal-grid">
+        <div className="terminal-market">
+          <PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
+            selected={selectedPool} choose={setSelectedPool}
+            charts={robinhood ? data?.chartData : pool && currentDetails?.candles ? { [pool.pool]: currentDetails.candles } : undefined}
+            theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
+            chain={chain} status={status} refresh={() => refresh(v => v + 1)}/>
+          <TradePanel pool={pool} market={robinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
+            position={position} pending={pending} activity={activity}
+            mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'} wallet={robinhood ? data?.wallet : undefined}
+            chain={chain} measure={measure}/>
+          {robinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
         </div>
-      </>}
+        <aside className="terminal-rail" aria-label="Execution and desk controls">
+          <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'}
+            wallet={robinhood ? data?.wallet : undefined} notify={notify} chain={chain} measure={measure}/>
+          {robinhood && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
+          <WalletPanel wallet={data?.wallet} theme={theme} registerLock={registerWalletLock}/>
+        </aside>
+      </div>
     </main>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}

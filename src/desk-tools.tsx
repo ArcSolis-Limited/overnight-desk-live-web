@@ -1,5 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Card, Input, Label } from './ui'
+import { Button, ResizableCard, Input, Label } from './ui'
+
+import { capMultiplier, type Chain, type Measure } from './markets'
+import { CoinIcon } from './terminal-controls'
+import { compactUSD, price, type Pool } from './workspace'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
@@ -46,7 +50,7 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
     current.sizeBps === applied.sizeBps && current.liquidityUsd === applied.liquidityUsd &&
     current.takeProfitBps === applied.takeProfitBps && current.paused === applied.paused
   )
-  return <Card className="panel desk-tool" id="risk">
+  return <ResizableCard resizeId="risk" className="panel desk-tool" id="risk">
     <div className="panel-head"><div><h2>Risk settings</h2><p>Changes apply to new entries. Open positions keep their original exit settings.</p></div>
       {current && <span className={'pill ' + (active ? 'good' : '')}>{active ? 'Applied' : 'Awaiting worker'}</span>}</div>
     {current ? <form key={current.revision} onSubmit={submit} className="tool-body">
@@ -63,7 +67,7 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
         <Button type="button" disabled={saving} onClick={() => void update({ ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</Button>
         <span role="status">{notice}</span></div>
     </form> : <p className="empty">Waiting for risk settings.</p>}
-  </Card>
+  </ResizableCard>
 }
 
 const WalletSetup = lazy(() => import('./wallet-setup'))
@@ -123,7 +127,7 @@ export function WalletPanel({ wallet, theme, registerLock }: { wallet?: string; 
     } finally { setBusy(false) }
   }
 
-  return <Card className="panel desk-tool" id="wallet">
+  return <ResizableCard resizeId="wallets" className="panel desk-tool" id="wallet">
     <div className="panel-head"><div><h2>Wallets</h2><p>Connect Phantom to check your Robinhood account and ETH balance.</p></div>
       <Button onClick={() => void connect()} disabled={busy}>{connected ? 'Refresh Phantom' : 'Connect Phantom'}</Button></div>
     <div className="tool-body wallet-list">
@@ -133,14 +137,14 @@ export function WalletPanel({ wallet, theme, registerLock }: { wallet?: string; 
             <Button disabled={busy} onClick={() => void connect(true)}>Switch to Robinhood Chain</Button>}</> : <p>Disconnected</p>}</div>
       <div><strong>Desk execution wallet</strong>{isAddress(wallet) ? <a className="wallet-address"
         href={'https://robinhoodchain.blockscout.com/address/' + wallet}>{wallet}</a> : <p>Waiting for worker address</p>}
-        <p>Unattended orders use this dedicated AWS KMS signing wallet. Phantom is connected for viewing and funding.</p>
+        <p>Phantom shows your Robinhood address and balance. Live signing is configured separately.</p>
       </div>
       {walletConfigured
         ? <Suspense fallback={<p role="status">Loading wallet manager…</p>}><WalletSetup theme={theme} wallet={wallet} registerLock={registerLock}/></Suspense>
         : <p className="tool-note" role="status">Embedded wallet setup is awaiting Turnkey configuration.</p>}
       {message && <p className="tool-note" role="status">{message}</p>}
     </div>
-  </Card>
+  </ResizableCard>
 }
 
 function aggregate(candles: Candle[], interval: number): Candle[] {
@@ -156,47 +160,70 @@ function aggregate(candles: Candle[], interval: number): Candle[] {
   return [...grouped.values()]
 }
 
-export function PoolChart({ pools, selected, choose, charts, theme }: {
-  pools: { pool: string; name: string }[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark';
+export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, status, refresh }: {
+  pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
+  measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; status: string; refresh: () => void
 }) {
   const [interval, setInterval] = useState(5)
-  const [height, setHeight] = useState(390)
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<Plot | null>(null)
   const pool = pools.find(item => item.pool === selected) ?? pools[0]
   const data = pool && charts?.[pool.pool]
-  const candles = useMemo(() => aggregate(data?.candles ?? [], interval), [data, interval])
+  const multiplier = measure === 'price' ? 1 : capMultiplier(pool)
+  const candles = useMemo(() => multiplier === null ? [] : aggregate(data?.candles ?? [], interval).map(
+    ([time, open, high, low, close, volume]) => ({
+      time, open: open * multiplier, high: high * multiplier, low: low * multiplier, close: close * multiplier, volume
+    })
+  ), [data, interval, multiplier])
   const ready = candles.length > 0 && Boolean(window.OvernightOpenCharts)
   useEffect(() => {
     if (!ready || !host.current) return
     const plot = window.OvernightOpenCharts!.mount(host.current)
     chart.current = plot
     return () => { plot.dispose(); chart.current = null }
-  }, [ready, pool?.pool])
+  }, [ready, pool?.pool, measure])
   useEffect(() => {
     if (!ready) return
-    const close = candles.at(-1)![4]
+    const close = candles.at(-1)!.close
     chart.current?.render({
-      candles: candles.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })),
-      timeframe: interval === 60 ? '1h' : interval + 'm', markers: [], theme, symbol: pool?.name,
-      pipDigits: Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
+      candles, timeframe: interval === 60 ? '1h' : interval + 'm', markers: [], theme, symbol: pool?.symbol || pool?.name,
+      pipDigits: measure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
-  }, [ready, candles, interval, pool, theme])
-  return <Card className="panel desk-tool" id="chart">
-    <div className="panel-head"><div><h2>Trading chart</h2><p>Robinhood pool price and volume in USD.</p></div>
-      <a href="/vendor/opencharts-notices.txt">Chart licenses</a></div>
-    <div className="tool-body">
-      <div className="tool-actions">
-        <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
-          {pools.length ? pools.map(item => <option key={item.pool} value={item.pool}>{item.name}</option>) : <option value="">No pools</option>}
-        </select>
-        {[5, 15, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
+  }, [ready, candles, interval, pool, theme, measure])
+  const headline = measure === 'cap' ? pool?.marketCap : pool?.price
+  const label = measure === 'cap' ? 'Market cap' : 'Price'
+  return <ResizableCard className="panel chart-card" id="chart" resizeId="chart" minHeight={245}>
+    <div className="chart-summary">
+      <div className="chart-identity">
+        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label}/>
+        <div><h1>{pool?.symbol || pool?.name || chain.label}</h1>
+          <span>{pool?.symbol && pool.name !== pool.symbol ? pool.name : chain.label}</span>
+        </div>
+      </div>
+      <div className="chart-metrics">
+        <span><small>{label}</small><strong>{headline ? (measure === 'cap' ? compactUSD : price).format(headline) : '—'}</strong></span>
+        {pool && <><span><small>Liquidity</small><strong>{compactUSD.format(pool.liquidity)}</strong></span>
+          <span><small>5m buys / sells</small><strong>{pool.buys ?? '—'} / {pool.sells ?? '—'}</strong></span></>}
+      </div>
+      <span className={'pill chart-status ' + (status === 'running' ? 'good' : '')}>{status}</span>
+      <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
+    </div>
+    <div className="chart-toolbar">
+      <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
+        {pools.length ? pools.map(item => <option key={item.pool} value={item.pool}>{item.name}</option>) : <option value="">No pools</option>}
+      </select>
+      <div role="group" aria-label="Candle interval">
+        {[5, 15, 30, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
           {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
       </div>
-      {ready ? <><div ref={host} className="pool-chart" style={{ height }} aria-label="Candlestick and volume chart"/>
-        <Label className="chart-resize">Chart height <Input type="range" min="260" max="650" step="10" value={height} onChange={e => setHeight(Number(e.target.value))}/></Label>
-        <p className="tool-note">GeckoTerminal · checked {new Date(data!.checkedAt).toLocaleString()}</p></> :
-        <p className="tool-note" role="status">Waiting for candles for this pool.</p>}
+      <div role="group" aria-label="Market display" className="measure-control"
+        title={measure === 'cap' ? 'Historical market cap estimated using current circulating supply, where available' : 'Token price in USD'}>
+        <Button aria-pressed={measure === 'price'} onClick={() => setMeasure('price')}>Price</Button>
+        <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
+      </div>
     </div>
-  </Card>
+    {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
+      <p className="chart-empty" role="status">{pool && measure === 'cap' && multiplier === null
+        ? 'Circulating market cap is unavailable for this pool.' : 'Waiting for candles for this pool.'}</p>}
+  </ResizableCard>
 }
