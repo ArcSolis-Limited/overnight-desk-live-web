@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { AuthState, ClientState, StamperType, TurnkeyProvider, WalletSource, useTurnkey,
   type TurnkeyProviderConfig } from '@turnkey/react-wallet-kit'
 import '@turnkey/react-wallet-kit/styles.css'
+import { KeyFormat } from '@turnkey/iframe-stamper'
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Label } from './ui'
 
 const organizationId = import.meta.env.VITE_TURNKEY_ORGANIZATION_ID
 const authProxyConfigId = import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID
 
-const evm = { format: 'ADDRESS_FORMAT_ETHEREUM', curve: 'CURVE_SECP256K1', label: 'EVM' } as const
-const solana = { format: 'ADDRESS_FORMAT_SOLANA', curve: 'CURVE_ED25519', label: 'Solana' } as const
+const evm = { format: 'ADDRESS_FORMAT_ETHEREUM', curve: 'CURVE_SECP256K1', label: 'EVM', keyFormat: KeyFormat.Hexadecimal } as const
+const solana = { format: 'ADDRESS_FORMAT_SOLANA', curve: 'CURVE_ED25519', label: 'Solana', keyFormat: KeyFormat.Solana } as const
 
 type RegisterLock = (lock?: () => Promise<void>) => void
 
@@ -48,8 +49,8 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
 
   const chain = network === 'evm' ? evm : solana
 
-  async function run(task: () => Promise<unknown>, failure: string, success = '') {
-    setBusy(true)
+  async function run(task: () => Promise<unknown>, failure: string, success = '', lock = true) {
+    if (lock) setBusy(true)
     setNotice('')
     setFailed(false)
     try {
@@ -59,7 +60,7 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
       setFailed(true)
       setNotice(failure)
     } finally {
-      setBusy(false)
+      if (lock) setBusy(false)
     }
   }
 
@@ -92,12 +93,12 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
             }, 'Couldn’t create or refresh the wallet. Check the wallet list before retrying.', 'Wallet created.')}>Create wallet</Button>
             <Button type="button" disabled={busy} onClick={() => void run(() =>
               turnkey.handleImportWallet({ walletName: chain.label + ' imported wallet', defaultWalletAccounts: [chain.format] }),
-              'Recovery phrase import did not complete.')}>Import recovery phrase</Button>
+              'Recovery phrase import did not complete.', 'Wallet imported.', false)}>Import recovery phrase</Button>
             <Button type="button" disabled={busy} onClick={() => void run(async () => {
-              await turnkey.handleImportPrivateKey({ keyName: chain.label + ' imported key', curve: chain.curve, addressFormats: [chain.format] })
+              await turnkey.handleImportPrivateKey({ keyName: chain.label + ' imported key', curve: chain.curve, addressFormats: [chain.format], keyFormat: chain.keyFormat })
               setKeysRevision(revision => revision + 1)
             },
-              'Private key import did not complete.')}>Import private key</Button>
+              'Private key import did not complete.', 'Private key imported.', false)}>Import private key</Button>
           </div>
           <ul className="managed-wallets" aria-label="Wallets and addresses">
             {walletRows.map(item => <li key={item.walletId}>
@@ -106,7 +107,8 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
                 <span className="wallet-address">{account.address}</span>
                 {wallet && wallet.toLowerCase() === account.address.toLowerCase() && <span className="pill good">Desk signer</span>}
                 <Button type="button" disabled={busy} onClick={() => void run(() =>
-                  turnkey.handleExportWalletAccount({ address: account.address, stampWith: StamperType.Passkey }),
+                  turnkey.handleExportWalletAccount({ address: account.address, stampWith: StamperType.Passkey,
+                    keyFormat: account.addressFormat === solana.format ? solana.keyFormat : evm.keyFormat }),
                   'Export requires a registered wallet passkey. Add a passkey and try again.')}>Export private key</Button>
               </div>)}
               <Button type="button" disabled={busy} onClick={() => void run(() =>
@@ -119,7 +121,8 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
               <strong>{key.privateKeyName}</strong>
               {key.addresses.map(address => <span key={address.address} className="wallet-address">{address.address}</span>)}
               <Button type="button" disabled={busy} onClick={() => void run(() =>
-                turnkey.handleExportPrivateKey({ privateKeyId: key.privateKeyId, stampWith: StamperType.Passkey }),
+                turnkey.handleExportPrivateKey({ privateKeyId: key.privateKeyId, stampWith: StamperType.Passkey,
+                    keyFormat: key.addresses.some(item => item.format === solana.format) ? solana.keyFormat : evm.keyFormat }),
                 'Private key export requires a registered wallet passkey.')}>Export private key</Button>
             </li>)}
           </ul>}
