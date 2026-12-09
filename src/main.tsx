@@ -13,6 +13,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 
 import { AlertBell, ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
+import { DeskFooter } from './desk-footer'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -52,6 +53,7 @@ const riskMutation = 'mutation SaveRisk($settings: RiskUpdate!) { saveRobinhoodR
 type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
 const toastKey = 'overnight-live-toasts'
+const walletPanelKey = 'overnight-live-wallet-panel'
 
 function initialTheme(): ThemePreference {
   const saved = readPreference(themeKey)
@@ -88,6 +90,13 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   const { theme, preference, choose } = useTheme()
   const lockWallet = useRef<() => Promise<void>>()
   const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
+  const [walletOpen, setWalletOpen] = useState(() => readPreference(walletPanelKey) === 'open')
+  const walletButton = useRef<HTMLButtonElement>(null)
+  function showWallet(open: boolean) {
+    setWalletOpen(open)
+    writePreference(walletPanelKey, open ? 'open' : 'minimized')
+    if (!open) walletButton.current?.focus()
+  }
   const [toastsEnabled, setToastsEnabled] = useState(() => readPreference(toastKey) !== 'off')
   const [toasts, setToasts] = useState<Toast[]>([])
   const lastActivity = useRef<number | null>(null)
@@ -211,7 +220,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     ? data.position : null
   const pending = robinhood && data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
 
-  return <>
+  return <div className="desk-layout">
     <header className="top"><div className="shell top-inner"><Brand/>
       <ChainMenubar chain={chain} onChange={next => {
         if (next.id === chain.id) return
@@ -229,7 +238,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       }}/>
       <Button onClick={() => void Promise.resolve(lockWallet.current?.()).finally(() => signOut?.()).catch(() => {})}>Sign out</Button>
     </div></div></header>
-    <main className="shell">
+    <main className="desk-scroll"><div className="shell">
       {robinhood && error && <p className="notice" role="status">{error}</p>}
       {robinhood && data?.issue && <p className="notice" role="status">{data.issue}</p>}
       <div className="terminal-grid">
@@ -250,14 +259,17 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'}
             wallet={robinhood ? data?.wallet : undefined} notify={notify} chain={chain} measure={measure}/>
           {robinhood && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
-          <WalletPanel wallet={data?.wallet} theme={theme} registerLock={registerWalletLock}/>
         </aside>
       </div>
-    </main>
+    </div></main>
+    <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
+      walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
+    <WalletPanel wallet={data?.wallet} theme={theme} registerLock={registerWalletLock}
+      open={walletOpen} minimize={() => showWallet(false)}/>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}
     </div>
-  </>
+  </div>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
