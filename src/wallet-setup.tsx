@@ -12,8 +12,7 @@ const robinhoodPairing = {
   publicKey: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_DELEGATE_PUBLIC_KEY ?? ''),
   organizationId: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_SUB_ORG_ID ?? ''),
   delegateId: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_DELEGATE_ID ?? ''),
-  rules: [import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES_1, import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES_2,
-    import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES_3].join(''),
+  rules: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES ?? ''),
 }
 
 const evm = { format: 'ADDRESS_FORMAT_ETHEREUM', curve: 'CURVE_SECP256K1', label: 'EVM', keyFormat: KeyFormat.Hexadecimal } as const
@@ -200,21 +199,31 @@ function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typ
   const [receipt, setReceipt] = useState('')
   const [notice, setNotice] = useState('')
   const [reviewed, setReviewed] = useState(false)
-  const policyText = (() => {
-    try { return JSON.stringify(JSON.parse(atob(robinhoodPairing.rules)), null, 2) }
-    catch { return '' }
-  })()
+  type Policies = Parameters<typeof turnkey.fetchOrCreatePolicies>[0]['policies']
+  const [policies, setPolicies] = useState<Policies | null>(null)
+
+  useEffect(() => {
+    let active = true
+    async function decodePolicies() {
+      const compressed = Uint8Array.from(atob(robinhoodPairing.rules), character => character.charCodeAt(0))
+      const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))
+      const rules: Policies = await new Response(stream).json()
+      const consensus = `approvers.any(user, user.id == '${robinhoodPairing.delegateId}')`
+      if (!Array.isArray(rules) || rules.length !== 4 ||
+        rules.some(policy => policy.effect !== 'EFFECT_ALLOW' || policy.consensus !== consensus)) {
+        throw new Error('Unexpected policy')
+      }
+      if (active) setPolicies(rules)
+    }
+    void decodePolicies().catch(() => { if (active) setNotice('The prepared policy could not be loaded.') })
+    return () => { active = false }
+  }, [])
 
   async function approve() {
-    if (!reviewed || turnkey.session?.organizationId !== robinhoodPairing.organizationId) return
+    if (!reviewed || !policies || turnkey.session?.organizationId !== robinhoodPairing.organizationId) return
     setBusy(true)
     setNotice('')
     try {
-      const policies: Parameters<typeof turnkey.fetchOrCreatePolicies>[0]['policies'] = JSON.parse(atob(robinhoodPairing.rules))
-      const consensus = `approvers.any(user, user.id == '${robinhoodPairing.delegateId}')`
-      if (!policies.length || policies.some(policy => policy.effect !== 'EFFECT_ALLOW' || policy.consensus !== consensus)) {
-        throw new Error('Unexpected policy')
-      }
       const result = await turnkey.fetchOrCreatePolicies({ organizationId: robinhoodPairing.organizationId,
         policies, stampWith: StamperType.Passkey })
       if (result.length !== policies.length || result.some(policy => !policy.policyId)) throw new Error('Incomplete policy approval')
@@ -230,7 +239,7 @@ function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typ
       The policy limits native value to 0.001 ETH and gas to 0.0001 ETH per transaction.</p>
     <details>
       <summary>Review the Turnkey policy</summary>
-      <pre className="policy-preview">{policyText || 'Policy unavailable'}</pre>
+      <pre className="policy-preview">{policies ? JSON.stringify(policies, null, 2) : 'Policy unavailable'}</pre>
     </details>
     {receipt ? <>
       <p role="status">Turnkey saved the policies. Copy the policy IDs so the desk can verify them before live execution.</p>
@@ -242,7 +251,7 @@ function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typ
     </> : <>
       <Label className="check-field"><input type="checkbox" checked={reviewed} disabled={busy || disabled}
         onChange={event => setReviewed(event.currentTarget.checked)}/> I approve this signing scope</Label>
-      <Button type="button" disabled={busy || disabled || !reviewed || !policyText} onClick={() => void approve()}>
+      <Button type="button" disabled={busy || disabled || !reviewed || !policies} onClick={() => void approve()}>
         {busy ? 'Approving…' : 'Approve Robinhood policy'}
       </Button>
     </>}
