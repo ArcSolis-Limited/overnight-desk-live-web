@@ -5,6 +5,7 @@ import { generateClient } from 'aws-amplify/api'
 import { Authenticator } from '@aws-amplify/ui-react'
 import '@aws-amplify/ui-react/styles.css'
 import './styles.css'
+import { PoolChart, RiskPanel, WalletPanel, type ChartData, type Limits, type Risk } from './desk-tools'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -15,6 +16,10 @@ type Snapshot = {
   marketAt: string | null
   approvedPools: number
   liquidityFloor: number
+  wallet?: string
+  risk?: Omit<Risk, 'revision'>
+  limits?: Limits
+  chartData?: ChartData
   position: { name: string; spent: string; openedAt: string } | null
   telegram: { queued: number }
   pools: { name: string; pool: string; price: number; liquidity: number; buys?: number; sells?: number }[]
@@ -32,7 +37,9 @@ if (configured) {
   })
 }
 const client = configured ? generateClient() : null
-const statusQuery = 'query RobinhoodStatus { robinhoodStatus }'
+const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
+const statusQuery = 'query RobinhoodStatus { robinhoodStatus robinhoodRisk { ' + riskFields + ' } }'
+const riskMutation = 'mutation SaveRisk($settings: RiskUpdate!) { saveRobinhoodRisk(settings: $settings) { ' + riskFields + ' } }'
 const usd = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 const price = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumSignificantDigits: 4 })
 const time = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—'
@@ -44,6 +51,8 @@ function Brand() {
 
 function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   const [data, setData] = useState<Snapshot | null>(null)
+  const [risk, setRisk] = useState<Risk | null>(null)
+  const [selectedPool, setSelectedPool] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [version, refresh] = useState(0)
@@ -53,12 +62,13 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await client!.graphql<{ robinhoodStatus: string | null }>({
+        const result = await client!.graphql<{ robinhoodStatus: string | null; robinhoodRisk: Risk | null }>({
           query: statusQuery, authMode: 'userPool'
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
           setData(result.data?.robinhoodStatus ? JSON.parse(result.data.robinhoodStatus) : null)
+          setRisk(result.data?.robinhoodRisk ?? null)
           setError('')
         }
       } catch {
@@ -74,11 +84,18 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     return () => { stale = true; clearTimeout(timer) }
   }, [version])
 
+  async function saveRisk(settings: Risk) {
+    const result = await client!.graphql({ query: riskMutation, variables: { settings }, authMode: 'userPool' })
+    if (!('data' in result) || result.errors?.length || !result.data?.saveRobinhoodRisk) throw new Error('Risk save failed')
+    setRisk(result.data.saveRobinhoodRisk)
+    refresh(v => v + 1)
+  }
+
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = delayed ? 'Stale snapshot' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
   return <>
     <header className="top"><div className="shell top-inner"><Brand/><div className="top-actions">
-      <a href="#pools">Pools</a><a href="#activity">Activity</a><button onClick={signOut}>Sign out</button>
+      <a href="#pools">Pools</a><a href="#chart">Chart</a><a href="#risk">Risk</a><a href="#wallet">Wallets</a><button onClick={signOut}>Sign out</button>
     </div></div></header>
     <main className="shell">
       <section className="heading">
@@ -101,14 +118,18 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
         <section className="panel" id="pools">
           <div className="panel-head"><div><h2>Verified pools</h2><p>Current market data for the worker’s configured pools.</p></div></div>
           {data.pools.length ? <div className="table-wrap"><table>
-            <thead><tr><th>Pool</th><th>Price</th><th>Liquidity</th><th>Buys / sells (5m)</th><th>Liquidity check</th></tr></thead>
+            <thead><tr><th>Pool</th><th>Price</th><th>Liquidity</th><th>Buys / sells (5m)</th><th>Liquidity check</th><th>Chart</th></tr></thead>
             <tbody>{data.pools.map(pool => <tr key={pool.pool}><th scope="row">{pool.name}</th>
               <td>{price.format(pool.price)}</td><td>{usd.format(pool.liquidity)}</td>
               <td>{pool.buys ?? '—'} / {pool.sells ?? '—'}</td>
               <td><span className={'pill ' + (pool.liquidity >= data.liquidityFloor ? 'good' : '')}>{pool.liquidity >= data.liquidityFloor ? 'Floor met' : 'Below floor'}</span></td>
+              <td><a href="#chart" onClick={() => setSelectedPool(pool.pool)}>Open chart</a></td>
             </tr>)}</tbody>
           </table></div> : <p className="empty">No configured pools appeared in the latest market snapshot.</p>}
         </section>
+        <PoolChart pools={data.pools} selected={selectedPool} choose={setSelectedPool} charts={data.chartData}/>
+        <RiskPanel current={risk} applied={data.risk} limits={data.limits} shadow={data.mode === 'shadow'} save={saveRisk}/>
+        <WalletPanel wallet={data.wallet}/>
         <section className="panel" id="activity"><div className="panel-head"><h2>Recent activity</h2></div>
           {data.activity.length ? <ol className="activity">{data.activity.map(event => {
             const hash = event.text.match(/https:\/\/robinhoodchain\.blockscout\.com\/tx\/(0x[a-fA-F0-9]{64})/)?.[1]
