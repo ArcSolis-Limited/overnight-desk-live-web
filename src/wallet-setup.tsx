@@ -7,6 +7,10 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Fiel
 
 const organizationId = import.meta.env.VITE_TURNKEY_ORGANIZATION_ID
 const authProxyConfigId = import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID
+const robinhoodPairing = {
+  address: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_ADDRESS ?? '').toLowerCase(),
+  publicKey: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_DELEGATE_PUBLIC_KEY ?? ''),
+}
 
 const evm = { format: 'ADDRESS_FORMAT_ETHEREUM', curve: 'CURVE_SECP256K1', label: 'EVM', keyFormat: KeyFormat.Hexadecimal } as const
 const solana = { format: 'ADDRESS_FORMAT_SOLANA', curve: 'CURVE_ED25519', label: 'Solana', keyFormat: KeyFormat.Solana } as const
@@ -68,6 +72,10 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
   if (turnkey.clientState !== ClientState.Ready) return <p role="status">Loading wallet manager…</p>
 
   const walletRows = turnkey.wallets.filter(item => item.source === WalletSource.Embedded)
+  const ownsPairingWallet = Boolean(session?.organizationId && session.organizationId !== organizationId &&
+    /^0x[0-9a-f]{40}$/.test(robinhoodPairing.address) && /^0[23][0-9a-f]{64}$/.test(robinhoodPairing.publicKey) &&
+    (walletRows.some(row => row.accounts.some(account => account.address?.toLowerCase() === robinhoodPairing.address)) ||
+      keys.some(key => key.addresses.some(account => account.address?.toLowerCase() === robinhoodPairing.address))))
   return <Card className="wallet-manager">
     <CardHeader>
       <CardTitle>Trading wallets</CardTitle>
@@ -126,6 +134,8 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
                 'Private key export requires a registered wallet passkey.')}>Export private key</Button>
             </li>)}
           </ul>}
+          {ownsPairingWallet && <RobinhoodPairing
+            organizationId={session!.organizationId} turnkey={turnkey} disabled={busy} />}
           <div className="tool-actions">
             <Button type="button" disabled={busy} onClick={() => void run(() => turnkey.handleAddPasskey(),
               'Couldn’t add a wallet passkey.')}>Add passkey</Button>
@@ -136,4 +146,45 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
       {notice && <p role={failed ? 'alert' : 'status'}>{notice}</p>}
     </CardContent>
   </Card>
+}
+
+
+function RobinhoodPairing({ organizationId, turnkey, disabled }: {
+  organizationId: string; turnkey: ReturnType<typeof useTurnkey>; disabled: boolean
+}) {
+  const [busy, setBusy] = useState(false)
+  const [receipt, setReceipt] = useState('')
+  const [notice, setNotice] = useState('')
+
+  async function register() {
+    setBusy(true)
+    setNotice('')
+    try {
+      const user = await turnkey.fetchOrCreateP256ApiKeyUser({
+        organizationId, publicKey: robinhoodPairing.publicKey, stampWith: StamperType.Passkey,
+        createParams: { userName: 'Overnight Desk Robinhood worker', apiKeyName: 'Overnight Desk Robinhood signer' },
+      })
+      setReceipt(JSON.stringify({ organizationId, delegateUserId: user.userId }))
+    } catch {
+      setNotice('Couldn’t register the worker. Add a wallet passkey and retry.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <Field>
+    <strong>Robinhood worker pairing</strong>
+    <p>Approve with your wallet passkey to register a dedicated worker. Trading permissions are configured separately.</p>
+    {receipt ? <>
+      <p role="status">Worker registered. Copy the public pairing details to continue.</p>
+      <code className="wallet-address">{receipt}</code>
+      <Button type="button" onClick={() => void navigator.clipboard.writeText(receipt)
+        .then(() => setNotice('Pairing details copied.')).catch(() => setNotice('Select and copy the pairing details above.'))}>
+        Copy pairing details
+      </Button>
+    </> : <Button type="button" disabled={busy || disabled} onClick={() => void register()}>
+      {busy ? 'Registering…' : 'Register Robinhood worker'}
+    </Button>}
+    {notice && <p role="status">{notice}</p>}
+  </Field>
 }
