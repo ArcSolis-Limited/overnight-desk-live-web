@@ -19,16 +19,16 @@ declare global {
 
 export const defaultRisk: Risk = { sizeBps: null, liquidityUsd: 20000, takeProfitBps: 2500, paused: false, revision: '' }
 
-export function RiskPanel({ current, limits, shadow, applied, save }: {
+export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
   current: Risk | null; limits?: Limits; shadow: boolean; applied?: Omit<Risk, 'revision'>;
-  save: (risk: Risk) => Promise<void>;
+  save: (risk: Risk) => Promise<void>; notify?: (text: string) => void;
 }) {
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   async function update(next: Risk) {
     setSaving(true)
     setNotice('')
-    try { await save(next); setNotice('Settings saved.') }
+    try { await save(next); setNotice('Settings saved.'); notify?.('Risk settings saved') }
     catch { setNotice('Couldn’t save settings. Refresh to check for changes before trying again.') }
     finally { setSaving(false) }
   }
@@ -148,8 +148,8 @@ function aggregate(candles: Candle[], interval: number): Candle[] {
   return [...grouped.values()]
 }
 
-export function PoolChart({ pools, selected, choose, charts }: {
-  pools: { pool: string; name: string }[]; selected: string; choose: (pool: string) => void; charts?: ChartData;
+export function PoolChart({ pools, selected, choose, charts, theme }: {
+  pools: { pool: string; name: string }[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark';
 }) {
   const [interval, setInterval] = useState(5)
   const [height, setHeight] = useState(390)
@@ -170,10 +170,10 @@ export function PoolChart({ pools, selected, choose, charts }: {
     const close = candles.at(-1)![4]
     chart.current?.render({
       candles: candles.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })),
-      timeframe: interval === 60 ? '1h' : interval + 'm', markers: [], theme: 'dark', symbol: pool?.name,
+      timeframe: interval === 60 ? '1h' : interval + 'm', markers: [], theme, symbol: pool?.name,
       pipDigits: Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
-  }, [ready, candles, interval, pool])
+  }, [ready, candles, interval, pool, theme])
   return <section className="panel desk-tool" id="chart">
     <div className="panel-head"><div><h2>Trading chart</h2><p>Robinhood pool price and volume in USD.</p></div>
       <a href="/vendor/opencharts-notices.txt">Chart licenses</a></div>
