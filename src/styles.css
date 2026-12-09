@@ -144,6 +144,8 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 @media(max-width:940px){.top-inner{grid-template-columns:1fr auto;row-gap:5px;padding-block:8px}.chain-menubar{grid-row:2;grid-column:1/-1;justify-self:center;max-width:100%;overflow:auto}.top-actions{grid-column:2}}
 @media(max-width:560px){.chain-menubar [data-slot=menubar-trigger]{padding-inline:6px}.chart-summary{gap:7px;flex-wrap:wrap}.chart-metrics{margin-left:auto}.chart-status{font-size:.65rem}.chart-card:not([style*=height]) .resizable-card-body{height:390px}}
 
+.policy-preview{max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.7rem}
+
 .desk-layout {
   isolation: isolate;
   display: grid;
