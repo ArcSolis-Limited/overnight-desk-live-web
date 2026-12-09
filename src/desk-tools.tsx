@@ -4,6 +4,7 @@ import { Button, ResizableCard, Input, Label } from './ui'
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
 import { compactUSD, price, type Pool } from './workspace'
+import { WithdrawalPanel, type WithdrawalStatus } from './withdrawal-panel'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
@@ -69,9 +70,12 @@ const walletConfigured = Boolean(import.meta.env.VITE_TURNKEY_ORGANIZATION_ID &&
 
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletPanel({ wallet, theme, registerLock, open, minimize }: {
-  wallet?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
+export function WalletPanel({ wallet, balance, theme, registerLock, open, minimize, withdrawal, saveWithdrawal, notify }: {
+  wallet?: string; balance?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
   open: boolean; minimize: () => void
+  withdrawal: WithdrawalStatus | null
+  saveWithdrawal: (amount: number, to: string) => Promise<void>
+  notify?: (text: string) => void
 }) {
   return <ResizableCard resizeId="wallets" resizeFrom="top" className="panel desk-tool wallet-float"
     id="wallet" hidden={!open} aria-labelledby="wallet-heading">
@@ -83,6 +87,7 @@ export function WalletPanel({ wallet, theme, registerLock, open, minimize }: {
       <div><strong>Desk execution wallet</strong>{isAddress(wallet) ? <a className="wallet-address"
         href={'https://robinhoodchain.blockscout.com/address/' + wallet}>{wallet}</a> : <p>Waiting for worker address</p>}
       </div>
+      <WithdrawalPanel balance={balance} withdrawal={withdrawal} save={saveWithdrawal} notify={notify}/>
       {walletConfigured
         ? <Suspense fallback={<p role="status">Loading wallet manager…</p>}><WalletSetup theme={theme} wallet={wallet} registerLock={registerLock}/></Suspense>
         : <p className="tool-note" role="status">Embedded wallet setup is awaiting Turnkey configuration.</p>}

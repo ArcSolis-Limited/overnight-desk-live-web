@@ -48,6 +48,7 @@ Resources:
         type Query {
           robinhoodStatus: String @aws_auth(cognito_groups: ["DeskOperators"])
           robinhoodRisk: RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
+          readWithdrawal: WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
         }
         type RiskSettings {
           sizeBps: Int
@@ -63,8 +64,23 @@ Resources:
           paused: Boolean!
           revision: String!
         }
+        type WithdrawalStatus {
+          id: String!
+          status: String!
+          amount: Float!
+          to: String!
+          requestedAt: String!
+          txHash: String
+          error: String
+        }
+        input WithdrawalRequest {
+          amount: Float!
+          to: String!
+          requestedAt: String!
+        }
         type Mutation {
           saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
+          requestRobinhoodWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
         }
         schema { query: Query mutation: Mutation }
   DeskReader:
@@ -148,6 +164,32 @@ Resources:
                     dynamodb:LeadingKeys: [robinhood-risk]
                   'Null':
                     dynamodb:LeadingKeys: 'false'
+  WithdrawalReaderWriter:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: appsync.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/${DeskApi.ApiId}
+      Policies:
+        - PolicyName: PendingWithdrawal
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-status
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [pending-withdrawal]
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
   RiskSource:
     Type: AWS::AppSync::DataSource
     Properties:
@@ -155,6 +197,16 @@ Resources:
       Name: DeskRisk
       Type: AMAZON_DYNAMODB
       ServiceRoleArn: !GetAtt RiskReaderWriter.Arn
+      DynamoDBConfig:
+        AwsRegion: !Ref AWS::Region
+        TableName: overnight-desk-live-status
+  WithdrawalSource:
+    Type: AWS::AppSync::DataSource
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      Name: DeskWithdrawal
+      Type: AMAZON_DYNAMODB
+      ServiceRoleArn: !GetAtt WithdrawalReaderWriter.Arn
       DynamoDBConfig:
         AwsRegion: !Ref AWS::Region
         TableName: overnight-desk-live-status
@@ -213,6 +265,64 @@ Resources:
         export function response(ctx) {
           if (ctx.error) util.error('Could not save settings. Refresh to load the latest version.', 'RiskWriteFailed');
           return ctx.stash.result;
+        }
+  ReadWithdrawal:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: readWithdrawal
+      DataSourceName: !GetAtt WithdrawalSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request() {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: 'pending-withdrawal' }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Withdrawal status unavailable');
+          if (ctx.result) return ctx.result;
+          return null;
+        }
+  RequestWithdrawal:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Mutation
+      FieldName: requestRobinhoodWithdrawal
+      DataSourceName: !GetAtt WithdrawalSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          const { amount, to, requestedAt } = ctx.args.withdrawal;
+          if (amount <= 0 || amount > 10000) {
+            util.error('Withdrawal amount out of range', 'ValidationError');
+          }
+          if (!/^0x[a-f\d]{40}$/i.test(to)) {
+            util.error('Invalid destination address', 'ValidationError');
+          }
+          const id = util.autoId();
+          return {
+            operation: 'PutItem',
+            key: util.dynamodb.toMapValues({ id: 'pending-withdrawal' }),
+            attributeValues: util.dynamodb.toMapValues({
+              id,
+              status: 'pending',
+              amount,
+              to,
+              requestedAt
+            }),
+            condition: { expression: 'attribute_not_exists(id)' }
+          };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Withdrawal request already pending or failed', 'WithdrawalWriteFailed');
+          return ctx.result;
         }
 Outputs:
   UserPoolId:

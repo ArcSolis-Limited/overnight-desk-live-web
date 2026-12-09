@@ -221,3 +221,8 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   background: var(--surface);
 }
 .wallet-minimize { min-width: 30px; padding: 1px 7px; }
+.withdrawal-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.withdrawal-section h3 { margin: 0 0 8px; font-size: .9rem; }
+.withdrawal-form { display: grid; gap: 12px; }
+.withdrawal-status { display: grid; gap: 8px; }
+.withdrawal-status code { font-size: .75rem; word-break: break-all; }

@@ -14,6 +14,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 import { AlertBell, ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
+import { type WithdrawalStatus } from './withdrawal-panel'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -50,6 +51,8 @@ const client = configured ? generateClient() : null
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
 const statusQuery = 'query RobinhoodStatus { robinhoodStatus robinhoodRisk { ' + riskFields + ' } }'
 const riskMutation = 'mutation SaveRisk($settings: RiskUpdate!) { saveRobinhoodRisk(settings: $settings) { ' + riskFields + ' } }'
+const withdrawalStatusQuery = 'query WithdrawalStatus { readWithdrawal { id status amount to requestedAt txHash error } }'
+const withdrawalMutation = 'mutation RequestWithdrawal($withdrawal: WithdrawalRequest!) { requestRobinhoodWithdrawal(withdrawal: $withdrawal) { id status amount to requestedAt txHash error } }'
 type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
 const toastKey = 'overnight-live-toasts'
@@ -109,6 +112,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [toastsEnabled])
   const [data, setData] = useState<Snapshot | null>(null)
   const [risk, setRisk] = useState<Risk | null>(null)
+  const [withdrawal, setWithdrawal] = useState<WithdrawalStatus | null>(null)
   const [selectedPool, setSelectedPool] = useState('')
   const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
   const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
@@ -200,6 +204,30 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     setRisk(result.data.saveRobinhoodRisk)
     refresh(v => v + 1)
   }
+  
+  async function fetchWithdrawalStatus() {
+    try {
+      const result = await client!.graphql<{ readWithdrawal: WithdrawalStatus | null }>({
+        query: withdrawalStatusQuery, authMode: 'userPool'
+      })
+      if ('data' in result && !result.errors?.length) {
+        setWithdrawal(result.data?.readWithdrawal ?? null)
+      }
+    } catch { /* Silently fail - withdrawal may not exist */ }
+  }
+  
+  async function saveWithdrawal(amount: number, to: string) {
+    const result = await client!.graphql<{ requestRobinhoodWithdrawal: WithdrawalStatus }>({
+      query: withdrawalMutation,
+      variables: { withdrawal: { amount, to, requestedAt: new Date().toISOString() } },
+      authMode: 'userPool'
+    })
+    if (!('data' in result) || result.errors?.length || !result.data?.requestRobinhoodWithdrawal) {
+      throw new Error('Withdrawal request failed')
+    }
+    setWithdrawal(result.data.requestRobinhoodWithdrawal)
+    refresh(v => v + 1)
+  }
 
   useEffect(() => {
     if (!data) return
@@ -211,6 +239,13 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     }
     lastActivity.current = newest
   }, [data, notify])
+  
+  useEffect(() => {
+    if (!robinhood) return
+    const timer = setInterval(fetchWithdrawalStatus, 60_000)
+    void fetchWithdrawalStatus()
+    return () => clearInterval(timer)
+  }, [robinhood, version])
 
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = robinhood
@@ -264,8 +299,9 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     </div></main>
     <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
-    <WalletPanel wallet={data?.wallet} theme={theme} registerLock={registerWalletLock}
-      open={walletOpen} minimize={() => showWallet(false)}/>
+    <WalletPanel wallet={data?.wallet} balance={undefined} theme={theme} registerLock={registerWalletLock}
+      open={walletOpen} minimize={() => showWallet(false)}
+      withdrawal={withdrawal} saveWithdrawal={saveWithdrawal} notify={notify}/>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}
     </div>
