@@ -5,6 +5,7 @@ import { generateClient } from 'aws-amplify/api'
 import { Authenticator } from '@aws-amplify/ui-react'
 import '@aws-amplify/ui-react/styles.css'
 import './styles.css'
+import { Button, ThemeSwitcher, Toast as ToastSurface, type ThemePreference } from './ui'
 import { PoolChart, RiskPanel, WalletPanel, type ChartData, type Limits, type Risk } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, price, usd, time, readPreference, writePreference,
@@ -45,18 +46,17 @@ const client = configured ? generateClient() : null
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
 const statusQuery = 'query RobinhoodStatus { robinhoodStatus robinhoodRisk { ' + riskFields + ' } }'
 const riskMutation = 'mutation SaveRisk($settings: RiskUpdate!) { saveRobinhoodRisk(settings: $settings) { ' + riskFields + ' } }'
-type Appearance = 'light' | 'dark' | 'system'
 type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
 const toastKey = 'overnight-live-toasts'
 
-function initialAppearance(): Appearance {
+function initialTheme(): ThemePreference {
   const saved = readPreference(themeKey)
   return saved === 'light' || saved === 'system' ? saved : 'dark'
 }
 
-function useAppearance() {
-  const [preference, setPreference] = useState(initialAppearance)
+function useTheme() {
+  const [preference, setPreference] = useState(initialTheme)
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   useEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)')
@@ -66,7 +66,7 @@ function useAppearance() {
   }, [])
   const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
-  return { preference, theme, choose: (next: Appearance) => { setPreference(next); writePreference(themeKey, next) } }
+  return { preference, theme, choose: (next: ThemePreference) => { setPreference(next); writePreference(themeKey, next) } }
 }
 
 function ToastItem({ item, dismiss }: { item: Toast; dismiss: (id: number) => void }) {
@@ -74,7 +74,7 @@ function ToastItem({ item, dismiss }: { item: Toast; dismiss: (id: number) => vo
     const timer = setTimeout(() => dismiss(item.id), 6500)
     return () => clearTimeout(timer)
   }, [item.id, dismiss])
-  return <div className="desk-toast"><p>{item.text}</p><button aria-label="Dismiss notification" onClick={() => dismiss(item.id)}>×</button></div>
+  return <ToastSurface><p>{item.text}</p><Button aria-label="Dismiss notification" onClick={() => dismiss(item.id)}>×</Button></ToastSurface>
 }
 
 function Brand() {
@@ -82,7 +82,9 @@ function Brand() {
 }
 
 function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
-  const { theme, preference, choose } = useAppearance()
+  const { theme, preference, choose } = useTheme()
+  const lockWallet = useRef<() => Promise<void>>()
+  const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
   const [toastsEnabled, setToastsEnabled] = useState(() => readPreference(toastKey) !== 'off')
   const [toasts, setToasts] = useState<Toast[]>([])
   const lastActivity = useRef<number | null>(null)
@@ -155,16 +157,14 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   return <>
     <header className="top"><div className="shell top-inner"><Brand/><div className="top-actions">
       <a href="#chart">Chart</a><a href="#activity">Trades</a><a href="#risk">Risk</a>
-      <label className="appearance"><span>Appearance</span><select value={preference} onChange={e => choose(e.target.value as Appearance)}>
-        <option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option>
-      </select></label>
-      <button aria-pressed={toastsEnabled} onClick={() => {
+      <ThemeSwitcher value={preference} onChange={choose}/>
+      <Button aria-pressed={toastsEnabled} onClick={() => {
         const enabled = !toastsEnabled
         setToastsEnabled(enabled); writePreference(toastKey, enabled ? 'on' : 'off')
         if (!enabled) setToasts([])
         else setToasts([{ id: ++nextToastId.current, text: 'Toast notifications turned on' }])
-      }}>Toasts {toastsEnabled ? 'on' : 'off'}</button>
-      <button onClick={signOut}>Sign out</button>
+      }}>Toasts {toastsEnabled ? 'on' : 'off'}</Button>
+      <Button onClick={() => void Promise.resolve(lockWallet.current?.()).finally(() => signOut?.()).catch(() => {})}>Sign out</Button>
     </div></div></header>
     <main className="shell">
       <section className="market-bar">
@@ -174,7 +174,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
             <span>5m trades <b>{pool.buys ?? '—'} buys / {pool.sells ?? '—'} sells</b></span></>}
         </div></div>
         <div className="heading-actions"><span className={'pill ' + (status === 'running' ? 'good' : '')}>{status}</span>
-          <button onClick={() => refresh(v => v + 1)}>Refresh</button></div>
+          <Button onClick={() => refresh(v => v + 1)}>Refresh</Button></div>
       </section>
       {error && <p className="notice" role="status">{error}</p>}
       {!error && !data && <p className="notice" role="status">{loading ? 'Loading worker status…' : 'Waiting for the first worker snapshot.'}</p>}
@@ -191,7 +191,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
           <aside className="terminal-rail" aria-label="Execution and desk controls">
             <ExecutionTicket key={pool?.pool} pool={pool} position={position} mode={data.mode} wallet={data.wallet} notify={notify}/>
             <RiskPanel current={risk} applied={data.risk} limits={data.limits} shadow={data.mode === 'shadow'} save={saveRisk} notify={notify}/>
-            <WalletPanel wallet={data.wallet}/>
+            <WalletPanel wallet={data.wallet} theme={theme} registerLock={registerWalletLock}/>
           </aside>
         </div>
       </>}

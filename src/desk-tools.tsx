@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Button, Card, Input, Label } from './ui'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
@@ -45,35 +46,35 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
     current.sizeBps === applied.sizeBps && current.liquidityUsd === applied.liquidityUsd &&
     current.takeProfitBps === applied.takeProfitBps && current.paused === applied.paused
   )
-  return <section className="panel desk-tool" id="risk">
+  return <Card className="panel desk-tool" id="risk">
     <div className="panel-head"><div><h2>Risk settings</h2><p>Changes apply to new entries. Open positions keep their original exit settings.</p></div>
       {current && <span className={'pill ' + (active ? 'good' : '')}>{active ? 'Applied' : 'Awaiting worker'}</span>}</div>
     {current ? <form key={current.revision} onSubmit={submit} className="tool-body">
       <fieldset className="risk-fields" disabled={saving}>
-        <label>Position size (%)<input name="size" type="number" min=".01" max="100" step=".01" placeholder="Use ticket cap"
-          defaultValue={current.sizeBps === null ? '' : current.sizeBps / 100}/></label>
-        <label>Liquidity floor (USD)<input name="liquidity" type="number" required min="0" max="1000000000" step="1" defaultValue={current.liquidityUsd}/></label>
-        <label>Take profit (%)<input name="target" type="number" required min=".01" max="10000" step=".01" defaultValue={current.takeProfitBps / 100}/></label>
-        <label className="check-field"><input name="paused" type="checkbox" defaultChecked={current.paused}/> Pause new entries</label>
+        <Label>Position size (%)<Input name="size" type="number" min=".01" max="100" step=".01" placeholder="Use ticket cap"
+          defaultValue={current.sizeBps === null ? '' : current.sizeBps / 100}/></Label>
+        <Label>Liquidity floor (USD)<Input name="liquidity" type="number" required min="0" max="1000000000" step="1" defaultValue={current.liquidityUsd}/></Label>
+        <Label>Take profit (%)<Input name="target" type="number" required min=".01" max="10000" step=".01" defaultValue={current.takeProfitBps / 100}/></Label>
+        <Label className="check-field"><Input name="paused" type="checkbox" defaultChecked={current.paused}/> Pause new entries</Label>
       </fieldset>
       {limits && <p className="tool-note">Ticket cap {limits.ticketCap} ETH equivalent · Daily loss limit {limits.dailyLoss} ETH equivalent · Gas cap {limits.feeCap} ETH per transaction.</p>}
       <p className="tool-note">{shadow ? 'Shadow sizing uses the ticket cap as the simulated budget.' : 'Position sizing uses the available execution wallet balance, up to the ticket cap.'}</p>
-      <div className="tool-actions"><button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
-        <button type="button" disabled={saving} onClick={() => void update({ ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</button>
+      <div className="tool-actions"><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</Button>
+        <Button type="button" disabled={saving} onClick={() => void update({ ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</Button>
         <span role="status">{notice}</span></div>
     </form> : <p className="empty">Waiting for risk settings.</p>}
-  </section>
+  </Card>
 }
 
 const WalletSetup = lazy(() => import('./wallet-setup'))
+const walletConfigured = Boolean(import.meta.env.VITE_TURNKEY_ORGANIZATION_ID && import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID)
 
 const robinhoodChain = '0x1237'
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletPanel({ wallet }: { wallet?: string }) {
+export function WalletPanel({ wallet, theme, registerLock }: { wallet?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void }) {
   const [connected, setConnected] = useState<{ address: string; chain: string; balance: string | null } | null>(null)
   const [message, setMessage] = useState('')
-  const [setupOpen, setSetupOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
   async function sync(provider: Provider, accounts: unknown) {
@@ -122,23 +123,24 @@ export function WalletPanel({ wallet }: { wallet?: string }) {
     } finally { setBusy(false) }
   }
 
-  return <section className="panel desk-tool" id="wallet">
+  return <Card className="panel desk-tool" id="wallet">
     <div className="panel-head"><div><h2>Wallets</h2><p>Connect Phantom to check your Robinhood account and ETH balance.</p></div>
-      <button onClick={() => void connect()} disabled={busy}>{connected ? 'Refresh Phantom' : 'Connect Phantom'}</button></div>
+      <Button onClick={() => void connect()} disabled={busy}>{connected ? 'Refresh Phantom' : 'Connect Phantom'}</Button></div>
     <div className="tool-body wallet-list">
       <div><strong>Phantom</strong>
         {connected ? <><a className="wallet-address" href={'https://robinhoodchain.blockscout.com/address/' + connected.address}>{connected.address}</a>
           {connected.chain === robinhoodChain ? <p>{connected.balance === null ? 'Balance unavailable' : connected.balance + ' ETH'} · Robinhood Chain</p> :
-            <button disabled={busy} onClick={() => void connect(true)}>Switch to Robinhood Chain</button>}</> : <p>Disconnected</p>}</div>
+            <Button disabled={busy} onClick={() => void connect(true)}>Switch to Robinhood Chain</Button>}</> : <p>Disconnected</p>}</div>
       <div><strong>Desk execution wallet</strong>{isAddress(wallet) ? <a className="wallet-address"
         href={'https://robinhoodchain.blockscout.com/address/' + wallet}>{wallet}</a> : <p>Waiting for worker address</p>}
         <p>Unattended orders use this dedicated AWS KMS signing wallet. Phantom is connected for viewing and funding.</p>
-        {setupOpen ? <Suspense fallback={<p role="status">Loading wallet setup…</p>}>
-          <WalletSetup close={() => setSetupOpen(false)}/>
-        </Suspense> : <button type="button" onClick={() => setSetupOpen(true)}>Set up wallet</button>}</div>
+      </div>
+      {walletConfigured
+        ? <Suspense fallback={<p role="status">Loading wallet manager…</p>}><WalletSetup theme={theme} wallet={wallet} registerLock={registerLock}/></Suspense>
+        : <p className="tool-note" role="status">Embedded wallet setup is awaiting Turnkey configuration.</p>}
       {message && <p className="tool-note" role="status">{message}</p>}
     </div>
-  </section>
+  </Card>
 }
 
 function aggregate(candles: Candle[], interval: number): Candle[] {
@@ -180,7 +182,7 @@ export function PoolChart({ pools, selected, choose, charts, theme }: {
       pipDigits: Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
   }, [ready, candles, interval, pool, theme])
-  return <section className="panel desk-tool" id="chart">
+  return <Card className="panel desk-tool" id="chart">
     <div className="panel-head"><div><h2>Trading chart</h2><p>Robinhood pool price and volume in USD.</p></div>
       <a href="/vendor/opencharts-notices.txt">Chart licenses</a></div>
     <div className="tool-body">
@@ -188,13 +190,13 @@ export function PoolChart({ pools, selected, choose, charts, theme }: {
         <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
           {pools.length ? pools.map(item => <option key={item.pool} value={item.pool}>{item.name}</option>) : <option value="">No pools</option>}
         </select>
-        {[5, 15, 60].map(minutes => <button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
-          {minutes === 60 ? '1h' : minutes + 'm'}</button>)}
+        {[5, 15, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
+          {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
       </div>
       {ready ? <><div ref={host} className="pool-chart" style={{ height }} aria-label="Candlestick and volume chart"/>
-        <label className="chart-resize">Chart height <input type="range" min="260" max="650" step="10" value={height} onChange={e => setHeight(Number(e.target.value))}/></label>
+        <Label className="chart-resize">Chart height <Input type="range" min="260" max="650" step="10" value={height} onChange={e => setHeight(Number(e.target.value))}/></Label>
         <p className="tool-note">GeckoTerminal · checked {new Date(data!.checkedAt).toLocaleString()}</p></> :
         <p className="tool-note" role="status">Waiting for candles for this pool.</p>}
     </div>
-  </section>
+  </Card>
 }

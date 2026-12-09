@@ -11,3 +11,9 @@ Deploy `deploy/dashboard-api.yml` through CloudFormation in the same AWS account
 | `VITE_DESK_USER_POOL_CLIENT_ID` | `UserPoolClientId` |
 
 Run `npm ci`, `npm run typecheck`, and `npm run build` before deployment. A local build without the three variables shows a setup screen. Create operator accounts in the user pool and add them to the `DeskOperators` group. Self-registration is disabled. Use `aws amplifygen3 deploy` from this directory to publish to the preview environment. The committed `amplify.jsonc` defines the build.
+
+## Embedded wallets
+
+Set `VITE_TURNKEY_ORGANIZATION_ID` and `VITE_TURNKEY_AUTH_PROXY_CONFIG_ID` as public Amplify build variables. Configure the deployed frontend origin and enable email OTP and passkeys in the Turnkey Wallet Kit configuration. Cognito still gates access to the desk. Operators unlock their separate Turnkey wallet account inside the desk. Keep Turnkey API private keys out of frontend build variables.
+
+**Trading wallets** supports generating EVM and Solana wallets, importing a recovery phrase or private key through Turnkey’s embedded dialog, and exporting with a registered wallet passkey. The EC2 signer remains separately configured.

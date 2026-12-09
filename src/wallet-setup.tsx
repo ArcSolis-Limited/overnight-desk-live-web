@@ -1,99 +1,136 @@
-import { useState, type FormEvent } from 'react'
-import { makeWallet, wrapWallet, type WalletDraft, type WalletMode } from './wallet-import'
+import { useEffect, useState } from 'react'
+import { AuthState, ClientState, StamperType, TurnkeyProvider, WalletSource, useTurnkey,
+  type TurnkeyProviderConfig } from '@turnkey/react-wallet-kit'
+import '@turnkey/react-wallet-kit/styles.css'
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Label } from './ui'
 
-export default function WalletSetup({ close }: { close: () => void }) {
-  const [mode, setMode] = useState<WalletMode>('generate')
-  const [draft, setDraft] = useState<WalletDraft>()
-  const [saved, setSaved] = useState(false)
-  const [revealed, setRevealed] = useState(false)
-  const [notice, setNotice] = useState('')
+const organizationId = import.meta.env.VITE_TURNKEY_ORGANIZATION_ID
+const authProxyConfigId = import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID
+
+const evm = { format: 'ADDRESS_FORMAT_ETHEREUM', curve: 'CURVE_SECP256K1', label: 'EVM' } as const
+const solana = { format: 'ADDRESS_FORMAT_SOLANA', curve: 'CURVE_ED25519', label: 'Solana' } as const
+
+type RegisterLock = (lock?: () => Promise<void>) => void
+
+export default function WalletSetup({ theme, wallet, registerLock }: { theme: 'light' | 'dark'; wallet?: string; registerLock: RegisterLock }) {
+  const config: TurnkeyProviderConfig = {
+    organizationId, authProxyConfigId,
+    ui: {
+      darkMode: theme === 'dark', borderRadius: '8px',
+      authModal: { methods: { emailOtpAuthEnabled: true, passkeyAuthEnabled: true, walletAuthEnabled: false,
+        smsOtpAuthEnabled: false, googleOauthEnabled: false, appleOauthEnabled: false, facebookOauthEnabled: false,
+        xOauthEnabled: false, discordOauthEnabled: false }, methodOrder: ['email', 'passkey'] }
+    }
+  }
+  return <TurnkeyProvider config={config}><WalletManager wallet={wallet} registerLock={registerLock}/></TurnkeyProvider>
+}
+
+function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock: RegisterLock }) {
+  const turnkey = useTurnkey()
+  const [network, setNetwork] = useState<'evm' | 'solana'>('evm')
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [failed, setFailed] = useState(false)
+  const { clearAllSessions, session, fetchPrivateKeys } = turnkey
+  const [keys, setKeys] = useState<Awaited<ReturnType<typeof fetchPrivateKeys>>>([])
+  const [keysRevision, setKeysRevision] = useState(0)
 
-  function selectMode(next: WalletMode) {
-    setMode(next)
-    setDraft(undefined)
-    setSaved(false)
-    setRevealed(false)
-    setNotice('')
-  }
+  useEffect(() => {
+    registerLock(() => clearAllSessions())
+    return () => registerLock()
+  }, [clearAllSessions, registerLock])
+  useEffect(() => {
+    let current = true
+    setKeys([])
+    if (session) void fetchPrivateKeys().then(result => { if (current) setKeys(result) }).catch(() => {})
+    return () => { current = false }
+  }, [session?.organizationId, session?.userId, fetchPrivateKeys, keysRevision])
 
-  function preview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const values = new FormData(form)
-    setDraft(undefined)
-    setSaved(false)
-    setRevealed(false)
-    setNotice('')
-    try {
-      setDraft(makeWallet(mode, String(values.get('secret') ?? ''), Number(values.get('index') ?? 0)))
-    } catch (error) {
-      setNotice(error instanceof Error && /^(Enter|Could not derive) /.test(error.message)
-        ? error.message : 'The supplied key is invalid.')
-    } finally {
-      form.reset()
-    }
-  }
+  const chain = network === 'evm' ? evm : solana
 
-  async function exportWallet(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!draft || (draft.mnemonic && !saved)) return
-    const file = new FormData(event.currentTarget).get('request')
-    if (!(file instanceof File) || !file.size || file.size > 65536) {
-      setNotice('Choose a KMS request JSON file under 64 KB.')
-      return
-    }
+  async function run(task: () => Promise<unknown>, failure: string, success = '') {
     setBusy(true)
     setNotice('')
+    setFailed(false)
     try {
-      const wrapped = await wrapWallet(draft, JSON.parse(await file.text()))
-      const url = URL.createObjectURL(new Blob([JSON.stringify(wrapped)], { type: 'application/json' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = 'overnight-desk-encrypted-wallet.json'
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setDraft(undefined)
-      setSaved(false)
-      setRevealed(false)
-      setNotice('Encrypted wallet package downloaded. The current execution wallet is still selected.')
+      await task()
+      setNotice(success)
     } catch {
-      setNotice('Could not wrap the wallet. Check the KMS request file and its expiry, then retry.')
-    } finally { setBusy(false) }
+      setFailed(true)
+      setNotice(failure)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  return <section className="wallet-setup" aria-label="Execution wallet setup">
-    <div className="tool-actions"><strong>Set up an execution wallet</strong><button type="button" disabled={busy} onClick={close}>Close</button></div>
-    <p>Your recovery phrase or private key stays in this browser. Use a dedicated trading wallet.</p>
-    {!draft ? <form key={mode} onSubmit={preview} autoComplete="off">
-      <label>Setup method
-        <select value={mode} onChange={event => selectMode(event.target.value as WalletMode)}>
-          <option value="generate">Generate a wallet</option><option value="phrase">Import a recovery phrase</option>
-          <option value="key">Import a private key</option>
-        </select>
-      </label>
-      {mode !== 'generate' && <label>{mode === 'phrase' ? 'Recovery phrase' : 'Private key'}
-        <input name="secret" type="password" required autoComplete="off" spellCheck={false} maxLength={512} data-1p-ignore data-lpignore="true"/>
-      </label>}
-      {mode === 'phrase' && <label>Address index on the standard Ethereum path
-        <input name="index" type="number" min="0" max="2147483647" step="1" defaultValue="0" required/>
-      </label>}
-      <button type="submit">{mode === 'generate' ? 'Generate wallet' : 'Derive wallet address'}</button>
-    </form> : <div>
-      <strong>New wallet address</strong><span className="wallet-address">{draft.address}</span>
-      {draft.mnemonic && <>
-        <button type="button" disabled={busy} aria-expanded={revealed} onClick={() => setRevealed(!revealed)}>
-          {revealed ? 'Hide recovery phrase' : 'Reveal recovery phrase'}</button>
-        {revealed && <p className="wallet-recovery">{draft.mnemonic}</p>}
-        <label className="check-field"><input type="checkbox" checked={saved} disabled={busy}
-          onChange={event => setSaved(event.target.checked)}/> I saved my recovery phrase securely</label>
-      </>}
-      <form onSubmit={exportWallet}>
-        <label>Trusted KMS import request<input name="request" type="file" required disabled={busy} accept=".json,application/json"/></label>
-        <button type="submit" disabled={busy || Boolean(draft.mnemonic && !saved)}>{busy ? 'Encrypting…' : 'Download encrypted wallet'}</button>
-        <button type="button" disabled={busy} onClick={() => selectMode(mode)}>Start over</button>
-      </form>
-    </div>}
-    {notice && <p role="status">{notice}</p>}
-  </section>
+  if (turnkey.clientState === ClientState.Error) return <p role="alert">Couldn’t connect to Turnkey. Reload and try again.</p>
+  if (turnkey.clientState !== ClientState.Ready) return <p role="status">Loading wallet manager…</p>
+
+  const walletRows = turnkey.wallets.filter(item => item.source === WalletSource.Embedded)
+  return <Card className="wallet-manager">
+    <CardHeader>
+      <CardTitle>Trading wallets</CardTitle>
+      <CardDescription>Create, import, or back up a wallet.</CardDescription>
+    </CardHeader>
+    <CardContent>
+      {turnkey.authState !== AuthState.Authenticated
+        ? <Button type="button" disabled={busy} onClick={() => void run(() => turnkey.handleLogin(),
+            'Couldn’t sign in to your wallet manager.')}>Unlock wallet manager</Button>
+        : <>
+          <Field>
+            <Label htmlFor="wallet-network">Wallet network</Label>
+            <select id="wallet-network" value={network} disabled={busy}
+              onChange={event => setNetwork(event.target.value === 'solana' ? 'solana' : 'evm')}>
+              <option value="evm">EVM</option>
+              <option value="solana">Solana</option>
+            </select>
+          </Field>
+          <div className="tool-actions">
+            <Button type="button" disabled={busy} onClick={() => void run(async () => {
+              await turnkey.createWallet({ walletName: chain.label + ' trading wallet', accounts: [chain.format], mnemonicLength: 24 })
+              await turnkey.refreshWallets()
+            }, 'Couldn’t create or refresh the wallet. Check the wallet list before retrying.', 'Wallet created.')}>Create wallet</Button>
+            <Button type="button" disabled={busy} onClick={() => void run(() =>
+              turnkey.handleImportWallet({ walletName: chain.label + ' imported wallet', defaultWalletAccounts: [chain.format] }),
+              'Recovery phrase import did not complete.')}>Import recovery phrase</Button>
+            <Button type="button" disabled={busy} onClick={() => void run(async () => {
+              await turnkey.handleImportPrivateKey({ keyName: chain.label + ' imported key', curve: chain.curve, addressFormats: [chain.format] })
+              setKeysRevision(revision => revision + 1)
+            },
+              'Private key import did not complete.')}>Import private key</Button>
+          </div>
+          <ul className="managed-wallets" aria-label="Wallets and addresses">
+            {walletRows.map(item => <li key={item.walletId}>
+              <strong>{item.walletName}</strong>
+              {item.accounts.map(account => <div key={account.walletAccountId || account.address} className="managed-address">
+                <span className="wallet-address">{account.address}</span>
+                {wallet && wallet.toLowerCase() === account.address.toLowerCase() && <span className="pill good">Desk signer</span>}
+                <Button type="button" disabled={busy} onClick={() => void run(() =>
+                  turnkey.handleExportWalletAccount({ address: account.address, stampWith: StamperType.Passkey }),
+                  'Export requires a registered wallet passkey. Add a passkey and try again.')}>Export private key</Button>
+              </div>)}
+              <Button type="button" disabled={busy} onClick={() => void run(() =>
+                turnkey.handleExportWallet({ walletId: item.walletId, stampWith: StamperType.Passkey }),
+                'Recovery export requires a registered wallet passkey.')}>Export recovery phrase</Button>
+            </li>)}
+          </ul>
+          {keys.length > 0 && <ul className="managed-wallets" aria-label="Imported private keys">
+            {keys.map(key => <li key={key.privateKeyId}>
+              <strong>{key.privateKeyName}</strong>
+              {key.addresses.map(address => <span key={address.address} className="wallet-address">{address.address}</span>)}
+              <Button type="button" disabled={busy} onClick={() => void run(() =>
+                turnkey.handleExportPrivateKey({ privateKeyId: key.privateKeyId, stampWith: StamperType.Passkey }),
+                'Private key export requires a registered wallet passkey.')}>Export private key</Button>
+            </li>)}
+          </ul>}
+          <div className="tool-actions">
+            <Button type="button" disabled={busy} onClick={() => void run(() => turnkey.handleAddPasskey(),
+              'Couldn’t add a wallet passkey.')}>Add passkey</Button>
+            <Button type="button" disabled={busy} onClick={() => void run(() => turnkey.logout(),
+              'Couldn’t lock the wallet manager.')}>Lock wallet manager</Button>
+          </div>
+        </>}
+      {notice && <p role={failed ? 'alert' : 'status'}>{notice}</p>}
+    </CardContent>
+  </Card>
 }

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Button, Card, Input, Label, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui'
 
 export type Pool = { name: string; pool: string; price: number; liquidity: number; buys?: number; sells?: number; stage?: string }
 export type Position = { name: string; pool?: string; spent: string; openedAt: string }
@@ -59,7 +60,7 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
   }
   const unit = side === 'buy' ? 'ETH' : '% of position'
   const formValid = validAmount(amount, side) && (orderType === 'market' || Number(limit) > 0)
-  return <section className="panel execution" aria-label="Execution ticket">
+  return <Card className="panel execution" aria-label="Execution ticket">
     <div className="panel-head"><h2>Execution</h2><span className="pill">{mode === 'shadow' ? 'Shadow' : 'Live worker'}</span></div>
     <div className="execution-body">
       <dl className="position-strip">
@@ -68,8 +69,8 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
         <div><dt>Market</dt><dd>{pool ? price.format(pool.price) : '—'}</dd></div>
       </dl>
       <div className="segments trade-side" aria-label="Order side">
-        <button className="buy-segment" aria-pressed={side === 'buy'} onClick={() => selectSide('buy')}>Buy</button>
-        <button className="sell-segment" aria-pressed={side === 'sell'} onClick={() => selectSide('sell')}>Sell</button>
+        <Button className="buy-segment" aria-pressed={side === 'buy'} onClick={() => selectSide('buy')}>Buy</Button>
+        <Button className="sell-segment" aria-pressed={side === 'sell'} onClick={() => selectSide('sell')}>Sell</Button>
       </div>
       {!editing && <form onSubmit={event => {
         event.preventDefault()
@@ -78,36 +79,36 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify }: {
         setDraft(message); notify('Order draft prepared')
       }}>
         <div className="segments order-type" aria-label="Order type">
-          <button type="button" aria-pressed={orderType === 'market'} onClick={() => { setOrderType('market'); setDraft('') }}>Market</button>
-          <button type="button" aria-pressed={orderType === 'limit'} onClick={() => { setOrderType('limit'); setDraft('') }}>Limit</button>
+          <Button type="button" aria-pressed={orderType === 'market'} onClick={() => { setOrderType('market'); setDraft('') }}>Market</Button>
+          <Button type="button" aria-pressed={orderType === 'limit'} onClick={() => { setOrderType('limit'); setDraft('') }}>Limit</Button>
         </div>
-        <label className="amount-field"><span>Amount</span><input aria-label={`Amount in ${unit}`} inputMode="decimal" value={amount}
-          placeholder="0" onChange={e => { setAmount(e.target.value); setDraft('') }}/><span>{unit}</span></label>
+        <Label className="amount-field"><span>Amount</span><Input aria-label={`Amount in ${unit}`} inputMode="decimal" value={amount}
+          placeholder="0" onChange={e => { setAmount(e.target.value); setDraft('') }}/><span>{unit}</span></Label>
         <div className="amount-presets" aria-label="Amount presets">
-          {presets[side].map((value, i) => <button type="button" key={i} aria-pressed={amount === value}
-            onClick={() => { setAmount(value); setDraft('') }}>{value}{side === 'sell' ? '%' : ''}</button>)}
-          <button type="button" onClick={() => { setValues([...presets[side]]); setEditing(true) }}>Edit</button>
+          {presets[side].map((value, i) => <Button type="button" key={i} aria-pressed={amount === value}
+            onClick={() => { setAmount(value); setDraft('') }}>{value}{side === 'sell' ? '%' : ''}</Button>)}
+          <Button type="button" onClick={() => { setValues([...presets[side]]); setEditing(true) }}>Edit</Button>
         </div>
-        {orderType === 'limit' && <label className="amount-field limit-field"><span>Limit price</span>
-          <input aria-label="Limit price USD" type="number" min="0" step="any" value={limit} placeholder="0.00"
-            onChange={e => { setLimit(e.target.value); setDraft('') }}/><span>USD</span></label>}
-        <button className="draft-action" type="submit" disabled={!pool || !formValid}>Review {side} draft</button>
+        {orderType === 'limit' && <Label className="amount-field limit-field"><span>Limit price</span>
+          <Input aria-label="Limit price USD" type="number" min="0" step="any" value={limit} placeholder="0.00"
+            onChange={e => { setLimit(e.target.value); setDraft('') }}/><span>USD</span></Label>}
+        <Button className="draft-action" type="submit" disabled={!pool || !formValid}>Review {side} draft</Button>
         <p className="rail-note">Drafts are for review. Automated execution is handled by the desk worker.</p>
         {draft && <p className="draft-result" role="status">{draft}. No order placed.</p>}
       </form>}
       {editing && <form onSubmit={savePresets} className="preset-editor">
         <h3>Edit {side} presets</h3>
-        <div>{values.map((value, i) => <label key={i}>Preset {i + 1} ({unit})
-          <input inputMode="decimal" value={value} onChange={event => {
+        <div>{values.map((value, i) => <Label key={i}>Preset {i + 1} ({unit})
+          <Input inputMode="decimal" value={value} onChange={event => {
             const field = event.target.value
             setValues(previous => previous.map((current, index) => i === index ? field : current))
-          }}/></label>)}</div>
+          }}/></Label>)}</div>
         {presetError && <p role="alert">{presetError}</p>}
-        <button type="submit">Save presets</button> <button type="button" onClick={() => setEditing(false)}>Cancel</button>
+        <Button type="submit">Save presets</Button> <Button type="button" onClick={() => setEditing(false)}>Cancel</Button>
       </form>}
       <div className="rail-signer"><span>Execution signer</span><strong>{wallet ? <a href={explorer + '/address/' + wallet}>{short(wallet)} · AWS KMS</a> : 'Waiting for worker'}</strong></div>
     </div>
-  </section>
+  </Card>
 }
 
 export function TradePanel({ pool, market, position, pending, activity, mode, wallet }: {
@@ -118,31 +119,31 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
   const [filter, setFilter] = useState<'all' | 'buy' | 'sell' | 'mine'>('all')
   const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
     (filter === 'mine' && wallet && trade.maker?.toLowerCase() === wallet.toLowerCase()))
-  return <section className="panel trade-panel" id="activity">
+  return <Card className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
         {(['trades', 'positions', 'orders', 'activity'] as const).map(value =>
-          <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</button>)}
+          <Button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</Button>)}
       </div>
       {tab === 'trades' && <div className="trade-filters" aria-label="Trade filter">
         {(['all', 'buy', 'sell', 'mine'] as const).map(value =>
-          <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}
+          <Button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</Button>)}
       </div>}
     </div>
-    {tab === 'trades' && (trades.length > 0 ? <div className="trade-scroll table-wrap"><table>
-      <thead><tr><th>Time</th><th>Side</th><th>Token amount</th><th>Total USD</th><th>Maker</th><th>Transaction</th></tr></thead>
-      <tbody>{trades.map(trade => <tr key={trade.id}><td>{time(trade.at)}</td><td className={'side-' + trade.side}>{trade.side}</td>
-        <td>{trade.amount === null ? '—' : quantity.format(trade.amount)}</td>
-        <td>{trade.usd === null ? '—' : price.format(trade.usd)}</td>
-        <td>{trade.maker ? <a href={explorer + '/address/' + trade.maker}>{short(trade.maker)}</a> : '—'}</td>
-        <td><a href={explorer + '/tx/' + trade.hash} target="_blank" rel="noreferrer">View ↗</a></td></tr>)}</tbody>
-    </table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool’s market trades.'}</p>)}
-    {tab === 'positions' && (position ? <div className="table-wrap"><table><thead><tr><th>Pool</th><th>Opened</th><th>Invested</th><th>Mode</th></tr></thead>
-      <tbody><tr><th scope="row">{position.name}</th><td>{time(position.openedAt)}</td><td>{position.spent} ETH eq.</td><td>{mode}</td></tr></tbody></table></div> :
+    {tab === 'trades' && (trades.length > 0 ? <div className="trade-scroll table-wrap"><Table>
+      <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>Side</TableHead><TableHead>Token amount</TableHead><TableHead>Total USD</TableHead><TableHead>Maker</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
+      <TableBody>{trades.map(trade => <TableRow key={trade.id}><TableCell>{time(trade.at)}</TableCell><TableCell className={'side-' + trade.side}>{trade.side}</TableCell>
+        <TableCell>{trade.amount === null ? '—' : quantity.format(trade.amount)}</TableCell>
+        <TableCell>{trade.usd === null ? '—' : price.format(trade.usd)}</TableCell>
+        <TableCell>{trade.maker ? <a href={explorer + '/address/' + trade.maker}>{short(trade.maker)}</a> : '—'}</TableCell>
+        <TableCell><a href={explorer + '/tx/' + trade.hash} target="_blank" rel="noreferrer">View ↗</a></TableCell></TableRow>)}</TableBody>
+    </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool’s market trades.'}</p>)}
+    {tab === 'positions' && (position ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
+      <TableBody><TableRow><TableHead scope="row">{position.name}</TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
       <p className="empty">No open position for {pool?.name ?? 'this pool'}.</p>)}
-    {tab === 'orders' && (pending ? <div className="table-wrap"><table><thead><tr><th>Submitted</th><th>Side</th><th>Type</th><th>Transaction</th></tr></thead>
-      <tbody><tr><td>{time(new Date(pending.created).toISOString())}</td><td>{pending.side}</td><td>{pending.label}</td>
-        <td><a href={explorer + '/tx/' + pending.hash} target="_blank" rel="noreferrer">View pending ↗</a></td></tr></tbody></table></div> :
+    {tab === 'orders' && (pending ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Submitted</TableHead><TableHead>Side</TableHead><TableHead>Type</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
+      <TableBody><TableRow><TableCell>{time(new Date(pending.created).toISOString())}</TableCell><TableCell>{pending.side}</TableCell><TableCell>{pending.label}</TableCell>
+        <TableCell><a href={explorer + '/tx/' + pending.hash} target="_blank" rel="noreferrer">View pending ↗</a></TableCell></TableRow></TableBody></Table></div> :
       <p className="empty">No pending worker orders for {pool?.name ?? 'this pool'}.</p>)}
     {tab === 'activity' && (activity.length ? <ol className="activity trade-scroll">{activity.map(event => {
       const hash = event.text.match(/https:\/\/robinhoodchain\.blockscout\.com\/tx\/(0x[a-fA-F0-9]{64})/)?.[1]
@@ -151,5 +152,5 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
         {hash && <a href={explorer + '/tx/' + hash} target="_blank" rel="noreferrer">View transaction ↗</a>}
       </div></li>
     })}</ol> : <p className="empty">No worker events recorded yet.</p>)}
-  </section>
+  </Card>
 }

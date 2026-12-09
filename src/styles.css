@@ -27,7 +27,10 @@ button[aria-pressed=true]{background:var(--selected);border-color:var(--accent)}
 .brand-icon{display:grid;place-items:center;width:29px;height:29px;border-radius:8px;color:#21162f;background:#c4adff;font-size:1.15rem}
 .brand small{font-size:.6rem;letter-spacing:.13em;color:var(--accent);margin-left:5px}
 .top-actions{flex-wrap:wrap;justify-content:flex-end;font-size:.82rem}.top-actions>a{color:var(--muted)}
-.appearance{display:flex;gap:6px;align-items:center;color:var(--muted)}.appearance select{color:var(--text)}
+.kibo-theme{display:flex;align-items:center;gap:3px;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:2px}
+.kibo-theme button{border:0;padding:4px 8px;border-radius:6px;background:transparent;color:var(--text);transition:background-color 160ms,color 160ms,transform 160ms}
+.kibo-theme button:hover:not(:disabled){background:var(--background)}
+.kibo-theme button[aria-pressed=true],.kibo-theme button[aria-pressed=true]:hover{background:#ff806a;color:#241420}
 .market-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:17px 0 14px}
 .market-bar h1{margin:0 0 6px;font-size:1.46rem;letter-spacing:-.035em}
 .market-meta{display:flex;gap:8px 15px;flex-wrap:wrap;font-size:.8rem;color:var(--muted)}.market-meta b{color:var(--text)}
@@ -87,11 +90,14 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 [data-amplify-authenticator]{min-height:100vh;display:grid;place-items:center;--amplify-colors-background-primary:var(--surface);--amplify-colors-font-primary:var(--text);--amplify-colors-font-secondary:var(--muted);--amplify-colors-border-primary:var(--line);--amplify-colors-brand-primary-80:#bda7ff;--amplify-colors-brand-primary-90:#a692e5;--amplify-colors-brand-primary-100:#8f7cc7;--amplify-colors-font-inverse:#15101f}
 @media(max-width:900px){.terminal-grid{grid-template-columns:minmax(0,1fr) minmax(286px,310px)}.shell{padding-inline:14px}.top-actions>a{display:none}}
 @media(max-width:700px){.terminal-grid{grid-template-columns:minmax(0,1fr)}.top-inner{padding-block:8px;flex-wrap:wrap}.top-actions{justify-content:flex-start;gap:6px}}
-@media(max-width:460px){.activity li{grid-template-columns:1fr;gap:3px}.appearance span{display:none}.panel-head p{max-width:34ch}}
-.wallet-setup{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
-.wallet-setup form,.wallet-setup label{display:grid;gap:6px}
-.wallet-setup form{gap:10px;margin-block:10px}
-.wallet-setup :is(input,select){min-width:0;max-width:100%;width:100%;font:inherit;color:inherit}
-.wallet-setup .check-field{display:flex;align-items:center;gap:7px;margin-block:9px}
-.wallet-setup .check-field input{width:auto}
-.wallet-setup .wallet-recovery{color:inherit;font-family:monospace;overflow-wrap:anywhere}
+@media(max-width:460px){.activity li{grid-template-columns:1fr;gap:3px}.panel-head p{max-width:34ch}}
+.wallet-manager{border:1px solid var(--line);border-radius:8px;min-width:0;padding:9px;font-size:.81rem}
+.wallet-manager .card-title{font-size:.91rem;margin:0}
+.wallet-manager .card-content,.wallet-manager .field{display:grid;gap:8px}
+.wallet-manager .field select{width:100%}
+.wallet-manager .managed-wallets{display:grid;gap:8px;list-style:none;margin:0;padding:0}
+.wallet-manager .managed-wallets li{border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
+.wallet-manager .managed-address{margin-block:6px}
+.wallet-manager .tool-actions{gap:6px}
+:root{--amplify-fonts-default-variable:Geist,system-ui,sans-serif;--amplify-fonts-default-static:Geist,system-ui,sans-serif}
+@media(prefers-reduced-motion:reduce){.kibo-theme button{transition:none}}
