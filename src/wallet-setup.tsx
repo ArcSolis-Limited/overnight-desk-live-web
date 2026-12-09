@@ -10,6 +10,10 @@ const authProxyConfigId = import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID
 const robinhoodPairing = {
   address: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_ADDRESS ?? '').toLowerCase(),
   publicKey: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_DELEGATE_PUBLIC_KEY ?? ''),
+  organizationId: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_SUB_ORG_ID ?? ''),
+  delegateId: String(import.meta.env.VITE_TURNKEY_ROBINHOOD_DELEGATE_ID ?? ''),
+  rules: [import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES_1, import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES_2,
+    import.meta.env.VITE_TURNKEY_ROBINHOOD_RULES_3].join(''),
 }
 
 const evm = { format: 'ADDRESS_FORMAT_ETHEREUM', curve: 'CURVE_SECP256K1', label: 'EVM', keyFormat: KeyFormat.Hexadecimal } as const
@@ -134,8 +138,9 @@ function WalletManager({ wallet, registerLock }: { wallet?: string; registerLock
                 'Private key export requires a registered wallet passkey.')}>Export private key</Button>
             </li>)}
           </ul>}
-          {ownsPairingWallet && <RobinhoodPairing
-            organizationId={session!.organizationId} turnkey={turnkey} disabled={busy} />}
+          {ownsPairingWallet && (session!.organizationId === robinhoodPairing.organizationId && robinhoodPairing.rules
+            ? <RobinhoodTradingPolicy turnkey={turnkey} disabled={busy}/>
+            : <RobinhoodPairing organizationId={session!.organizationId} turnkey={turnkey} disabled={busy}/>)}
           <div className="tool-actions">
             <Button type="button" disabled={busy} onClick={() => void run(() => turnkey.handleAddPasskey(),
               'Couldn’t add a wallet passkey.')}>Add passkey</Button>
@@ -185,6 +190,62 @@ function RobinhoodPairing({ organizationId, turnkey, disabled }: {
     </> : <Button type="button" disabled={busy || disabled} onClick={() => void register()}>
       {busy ? 'Registering…' : 'Register Robinhood worker'}
     </Button>}
+    {notice && <p role="status">{notice}</p>}
+  </Field>
+}
+
+
+function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typeof useTurnkey>; disabled: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [receipt, setReceipt] = useState('')
+  const [notice, setNotice] = useState('')
+  const [reviewed, setReviewed] = useState(false)
+  const policyText = (() => {
+    try { return JSON.stringify(JSON.parse(atob(robinhoodPairing.rules)), null, 2) }
+    catch { return '' }
+  })()
+
+  async function approve() {
+    if (!reviewed || turnkey.session?.organizationId !== robinhoodPairing.organizationId) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const policies: Parameters<typeof turnkey.fetchOrCreatePolicies>[0]['policies'] = JSON.parse(atob(robinhoodPairing.rules))
+      const consensus = `approvers.any(user, user.id == '${robinhoodPairing.delegateId}')`
+      if (!policies.length || policies.some(policy => policy.effect !== 'EFFECT_ALLOW' || policy.consensus !== consensus)) {
+        throw new Error('Unexpected policy')
+      }
+      const result = await turnkey.fetchOrCreatePolicies({ organizationId: robinhoodPairing.organizationId,
+        policies, stampWith: StamperType.Passkey })
+      if (result.length !== policies.length || result.some(policy => !policy.policyId)) throw new Error('Incomplete policy approval')
+      setReceipt(JSON.stringify({ policyIds: result.map(policy => policy.policyId) }))
+    } catch {
+      setNotice('Turnkey couldn’t complete policy approval. Check that your wallet passkey is available and retry.')
+    } finally { setBusy(false) }
+  }
+
+  return <Field>
+    <strong>Robinhood trading permissions</strong>
+    <p>The paired worker can sign swaps and required token allowances for the approved Robinhood pool.
+      The policy limits native value to 0.001 ETH and gas to 0.0001 ETH per transaction.</p>
+    <details>
+      <summary>Review the Turnkey policy</summary>
+      <pre className="policy-preview">{policyText || 'Policy unavailable'}</pre>
+    </details>
+    {receipt ? <>
+      <p role="status">Turnkey saved the policies. Copy the policy IDs so the desk can verify them before live execution.</p>
+      <code className="wallet-address">{receipt}</code>
+      <Button type="button" onClick={() => void navigator.clipboard.writeText(receipt)
+        .then(() => setNotice('Policy IDs copied.')).catch(() => setNotice('Select and copy the policy IDs above.'))}>
+        Copy policy IDs
+      </Button>
+    </> : <>
+      <Label className="check-field"><input type="checkbox" checked={reviewed} disabled={busy || disabled}
+        onChange={event => setReviewed(event.currentTarget.checked)}/> I approve this signing scope</Label>
+      <Button type="button" disabled={busy || disabled || !reviewed || !policyText} onClick={() => void approve()}>
+        {busy ? 'Approving…' : 'Approve Robinhood policy'}
+      </Button>
+    </>}
     {notice && <p role="status">{notice}</p>}
   </Field>
 }
