@@ -236,7 +236,11 @@ function RobinhoodTradingPolicy({ turnkey, disabled }: { turnkey: ReturnType<typ
         rules.some(policy => policy.effect !== 'EFFECT_ALLOW' || policy.consensus !== consensus)) {
         throw new Error('Unexpected policy')
       }
-      if (active) setPolicies(rules)
+      if (active) setPolicies(rules.map(policy => ({
+        ...policy,
+        notes: typeof policy.notes === 'string' && policy.notes.trim()
+          ? policy.notes : 'Overnight Desk delegated Robinhood trading.',
+      })))
     }
     void decodePolicies().catch(() => { if (active) setNotice('The prepared policy could not be loaded.') })
     return () => { active = false }

@@ -9,15 +9,9 @@ export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
 export type Candle = [number, number, number, number, number, number]
 export type ChartData = Record<string, { candles: Candle[]; checkedAt: string }>
-type Provider = {
-  request: (input: { method: string; params?: unknown[] }) => Promise<unknown>
-  on?: (event: string, cb: () => void) => void
-  removeListener?: (event: string, cb: () => void) => void
-}
 type Plot = { render: (options: object) => void; dispose: () => void }
 declare global {
   interface Window {
-    phantom?: { ethereum?: Provider }
     OvernightOpenCharts?: { mount: (node: HTMLElement) => Plot }
   }
 }
@@ -73,63 +67,12 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
 const WalletSetup = lazy(() => import('./wallet-setup'))
 const walletConfigured = Boolean(import.meta.env.VITE_TURNKEY_ORGANIZATION_ID && import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID)
 
-const robinhoodChain = '0x1237'
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
 export function WalletPanel({ wallet, theme, registerLock, open, minimize }: {
   wallet?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
   open: boolean; minimize: () => void
 }) {
-  const [connected, setConnected] = useState<{ address: string; chain: string; balance: string | null } | null>(null)
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function sync(provider: Provider, accounts: unknown) {
-    const address = Array.isArray(accounts) ? accounts[0] : null
-    if (!isAddress(address)) { setConnected(null); return }
-    const chain = String(await provider.request({ method: 'eth_chainId' })).toLowerCase()
-    let balance = null
-    if (chain === robinhoodChain) {
-      const raw = await provider.request({ method: 'eth_getBalance', params: [address, 'latest'] }).catch(() => null)
-      if (typeof raw === 'string' && /^0x[a-f\d]+$/i.test(raw)) {
-        const wei = BigInt(raw)
-        const whole = wei / 10n ** 18n
-        const fraction = (wei % 10n ** 18n).toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
-        balance = wei > 0n && !whole && !fraction ? '<0.000001' : whole + (fraction ? '.' + fraction : '')
-      }
-    }
-    setConnected({ address, chain, balance })
-  }
-
-  useEffect(() => {
-    const provider = window.phantom?.ethereum
-    if (!provider) return
-    const refresh = () => { void provider.request({ method: 'eth_accounts' }).then(accounts => sync(provider, accounts)).catch(() => setConnected(null)) }
-    refresh()
-    provider.on?.('accountsChanged', refresh)
-    provider.on?.('chainChanged', refresh)
-    provider.on?.('disconnect', refresh)
-    return () => {
-      provider.removeListener?.('accountsChanged', refresh)
-      provider.removeListener?.('chainChanged', refresh)
-      provider.removeListener?.('disconnect', refresh)
-    }
-  }, [])
-
-  async function connect(switchNetwork = false) {
-    const provider = window.phantom?.ethereum
-    if (!provider) { setMessage('Install or unlock the Phantom extension in this browser and reload.'); return }
-    setBusy(true)
-    setMessage('')
-    try {
-      if (switchNetwork) await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: robinhoodChain }] })
-      const accounts = await provider.request({ method: switchNetwork ? 'eth_accounts' : 'eth_requestAccounts' })
-      await sync(provider, accounts)
-    } catch {
-      setMessage(switchNetwork ? 'Select Robinhood Chain in Phantom and try again.' : 'Phantom connection was cancelled or unavailable.')
-    } finally { setBusy(false) }
-  }
-
   return <ResizableCard resizeId="wallets" resizeFrom="top" className="panel desk-tool wallet-float"
     id="wallet" hidden={!open} aria-labelledby="wallet-heading">
     <div className="panel-head wallet-heading">
@@ -137,20 +80,12 @@ export function WalletPanel({ wallet, theme, registerLock, open, minimize }: {
       <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallets" title="Minimize wallets">−</Button>
     </div>
     <div className="tool-body wallet-list">
-      <div><strong>Phantom</strong>
-        <p>Connect Phantom to check your Robinhood account and ETH balance.</p>
-        <Button onClick={() => void connect()} disabled={busy}>{connected ? 'Refresh Phantom' : 'Connect Phantom'}</Button>
-        {connected ? <><a className="wallet-address" href={'https://robinhoodchain.blockscout.com/address/' + connected.address}>{connected.address}</a>
-          {connected.chain === robinhoodChain ? <p>{connected.balance === null ? 'Balance unavailable' : connected.balance + ' ETH'} · Robinhood Chain</p> :
-            <Button disabled={busy} onClick={() => void connect(true)}>Switch to Robinhood Chain</Button>}</> : <p>Disconnected</p>}</div>
       <div><strong>Desk execution wallet</strong>{isAddress(wallet) ? <a className="wallet-address"
         href={'https://robinhoodchain.blockscout.com/address/' + wallet}>{wallet}</a> : <p>Waiting for worker address</p>}
-        <p>Phantom shows your Robinhood address and balance. Live signing is configured separately.</p>
       </div>
       {walletConfigured
         ? <Suspense fallback={<p role="status">Loading wallet manager…</p>}><WalletSetup theme={theme} wallet={wallet} registerLock={registerLock}/></Suspense>
         : <p className="tool-note" role="status">Embedded wallet setup is awaiting Turnkey configuration.</p>}
-      {message && <p className="tool-note" role="status">{message}</p>}
     </div>
   </ResizableCard>
 }
