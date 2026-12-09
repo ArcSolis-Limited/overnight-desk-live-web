@@ -88,3 +88,10 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 @media(max-width:900px){.terminal-grid{grid-template-columns:minmax(0,1fr) minmax(286px,310px)}.shell{padding-inline:14px}.top-actions>a{display:none}}
 @media(max-width:700px){.terminal-grid{grid-template-columns:minmax(0,1fr)}.top-inner{padding-block:8px;flex-wrap:wrap}.top-actions{justify-content:flex-start;gap:6px}}
 @media(max-width:460px){.activity li{grid-template-columns:1fr;gap:3px}.appearance span{display:none}.panel-head p{max-width:34ch}}
+.wallet-setup{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.wallet-setup form,.wallet-setup label{display:grid;gap:6px}
+.wallet-setup form{gap:10px;margin-block:10px}
+.wallet-setup :is(input,select){min-width:0;max-width:100%;width:100%;font:inherit;color:inherit}
+.wallet-setup .check-field{display:flex;align-items:center;gap:7px;margin-block:9px}
+.wallet-setup .check-field input{width:auto}
+.wallet-setup .wallet-recovery{color:inherit;font-family:monospace;overflow-wrap:anywhere}

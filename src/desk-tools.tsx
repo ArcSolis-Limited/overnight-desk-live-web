@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
@@ -65,12 +65,15 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
   </section>
 }
 
+const WalletSetup = lazy(() => import('./wallet-setup'))
+
 const robinhoodChain = '0x1237'
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
 export function WalletPanel({ wallet }: { wallet?: string }) {
   const [connected, setConnected] = useState<{ address: string; chain: string; balance: string | null } | null>(null)
   const [message, setMessage] = useState('')
+  const [setupOpen, setSetupOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
   async function sync(provider: Provider, accounts: unknown) {
@@ -129,7 +132,10 @@ export function WalletPanel({ wallet }: { wallet?: string }) {
             <button disabled={busy} onClick={() => void connect(true)}>Switch to Robinhood Chain</button>}</> : <p>Disconnected</p>}</div>
       <div><strong>Desk execution wallet</strong>{isAddress(wallet) ? <a className="wallet-address"
         href={'https://robinhoodchain.blockscout.com/address/' + wallet}>{wallet}</a> : <p>Waiting for worker address</p>}
-        <p>Unattended orders use this dedicated AWS KMS signing wallet. Phantom is connected for viewing and funding.</p></div>
+        <p>Unattended orders use this dedicated AWS KMS signing wallet. Phantom is connected for viewing and funding.</p>
+        {setupOpen ? <Suspense fallback={<p role="status">Loading wallet setup…</p>}>
+          <WalletSetup close={() => setSetupOpen(false)}/>
+        </Suspense> : <button type="button" onClick={() => setSetupOpen(true)}>Set up wallet</button>}</div>
       {message && <p className="tool-note" role="status">{message}</p>}
     </div>
   </section>
