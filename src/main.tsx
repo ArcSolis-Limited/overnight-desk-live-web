@@ -6,7 +6,7 @@ import { Authenticator } from '@aws-amplify/ui-react'
 import '@aws-amplify/ui-react/styles.css'
 import './styles.css'
 import { Button, ThemeSwitcher, Toast as ToastSurface, type ThemePreference } from './ui'
-import { PoolChart, RiskPanel, WalletPanel, type ChartData, type Limits, type Risk } from './desk-tools'
+import { PoolChart, RiskPanel, WalletFloat, type ChartData, type Limits, type Risk } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
   type Activity, type Pending, type Pool, type Position, type TradeData } from './workspace'
@@ -299,7 +299,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       status={status} telemetry={robinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
-    <WalletPanel wallet={data?.wallet} balance={undefined} theme={theme} registerLock={registerWalletLock}
+    <WalletFloat wallet={data?.wallet} balance={undefined} theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
       withdrawal={withdrawal} saveWithdrawal={saveWithdrawal} notify={notify}/>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">

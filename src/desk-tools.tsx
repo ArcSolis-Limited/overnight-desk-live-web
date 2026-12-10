@@ -4,7 +4,7 @@ import { Button, ResizableCard, Input, Label } from './ui'
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
 import { compactUSD, price, type Pool, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
-import { WithdrawalPanel, type WithdrawalStatus } from './withdrawal-panel'
+import { WalletPanel, type WithdrawalStatus } from './wallet-panel'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
@@ -65,12 +65,9 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
   </ResizableCard>
 }
 
-const WalletSetup = lazy(() => import('./wallet-setup'))
-const walletConfigured = Boolean(import.meta.env.VITE_TURNKEY_ORGANIZATION_ID && import.meta.env.VITE_TURNKEY_AUTH_PROXY_CONFIG_ID)
-
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletPanel({ wallet, balance, theme, registerLock, open, minimize, withdrawal, saveWithdrawal, notify }: {
+export function WalletFloat({ wallet, balance, theme, registerLock, open, minimize, withdrawal, saveWithdrawal, notify }: {
   wallet?: string; balance?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
   open: boolean; minimize: () => void
   withdrawal: WithdrawalStatus | null
@@ -80,17 +77,11 @@ export function WalletPanel({ wallet, balance, theme, registerLock, open, minimi
   return <ResizableCard resizeId="wallets" resizeFrom="top" className="panel desk-tool wallet-float"
     id="wallet" hidden={!open} aria-labelledby="wallet-heading">
     <div className="panel-head wallet-heading">
-      <h2 id="wallet-heading">Wallets</h2>
-      <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallets" title="Minimize wallets">−</Button>
+      <h2 id="wallet-heading">Wallet</h2>
+      <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallet" title="Minimize wallet">−</Button>
     </div>
-    <div className="tool-body wallet-list">
-      <div><strong>Desk execution wallet</strong>{isAddress(wallet) ? <a className="wallet-address"
-        href={'https://robinhoodchain.blockscout.com/address/' + wallet}>{wallet}</a> : <p>Waiting for worker address</p>}
-      </div>
-      <WithdrawalPanel balance={balance} withdrawal={withdrawal} save={saveWithdrawal} notify={notify}/>
-      {walletConfigured
-        ? <Suspense fallback={<p role="status">Loading wallet manager…</p>}><WalletSetup theme={theme} wallet={wallet} registerLock={registerLock}/></Suspense>
-        : <p className="tool-note" role="status">Embedded wallet setup is awaiting Turnkey configuration.</p>}
+    <div className="tool-body">
+      <WalletPanel wallet={wallet} balance={balance} withdrawal={withdrawal} saveWithdrawal={saveWithdrawal} notify={notify}/>
     </div>
   </ResizableCard>
 }

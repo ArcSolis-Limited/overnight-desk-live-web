@@ -221,11 +221,136 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   background: var(--surface);
 }
 .wallet-minimize { min-width: 30px; padding: 1px 7px; }
-.withdrawal-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
-.withdrawal-section h3 { margin: 0 0 8px; font-size: .9rem; }
-.withdrawal-form { display: grid; gap: 12px; }
-.withdrawal-status { display: grid; gap: 8px; }
-.withdrawal-status code { font-size: .75rem; word-break: break-all; }
+
+/* New wallet panel design */
+.wallet-panel { display: grid; gap: 20px; }
+.wallet-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--raised);
+  border-radius: 10px;
+}
+.wallet-avatar {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  background: var(--selected);
+  border-radius: 10px;
+  color: var(--accent);
+}
+.wallet-avatar svg { width: 22px; height: 22px; }
+.wallet-meta { flex: 1; min-width: 0; }
+.wallet-label {
+  display: block;
+  font-size: .72rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  margin-bottom: 2px;
+}
+.wallet-address-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: .95rem;
+  font-weight: 620;
+}
+.wallet-address-link svg { opacity: .6; }
+.wallet-pending { color: var(--muted); font-size: .85rem; }
+.wallet-balance {
+  text-align: right;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.balance-label {
+  display: block;
+  font-size: .7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+.balance-value {
+  font-size: 1.15rem;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+.balance-value small { font-size: .7em; color: var(--muted); font-weight: 500; }
+
+/* Withdrawal section */
+.withdrawal-section { margin-top: 12px; }
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.section-header h3 { margin: 0; font-size: .9rem; }
+.status-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: .7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+.status-pill.pending { background: var(--warn-bg); color: var(--warn); }
+.status-pill.completed { background: var(--buy-bg); color: var(--buy); }
+.status-pill.failed { background: var(--sell-bg); color: var(--sell); }
+.withdrawal-status { display: grid; gap: 12px; }
+.withdrawal-details {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--raised);
+  border-radius: 8px;
+}
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.detail-label { font-size: .78rem; color: var(--muted); }
+.detail-value { font-weight: 600; font-size: .85rem; }
+.detail-value.mono { font-family: 'SF Mono', 'Fira Code', monospace; font-size: .8rem; }
+.tx-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--selected);
+  border-radius: 8px;
+  font-size: .82rem;
+  font-weight: 600;
+}
+.withdrawal-error {
+  padding: 10px 12px;
+  background: var(--sell-bg);
+  color: var(--sell);
+  border-radius: 8px;
+  font-size: .82rem;
+}
+
+/* Form grid */
+.withdrawal-form { display: grid; gap: 14px; }
+.form-grid { display: grid; gap: 12px; }
+.form-grid .label-text {
+  display: block;
+  font-size: .75rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.form-notice { font-size: .8rem; color: var(--muted); }
 
 /* Pool info panel styles */
 .pool-info-strip {
