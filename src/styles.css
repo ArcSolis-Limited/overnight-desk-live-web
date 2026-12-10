@@ -388,3 +388,25 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 
 .desk-footer-inner,.footer-health{flex-wrap:wrap}
 .footer-health{display:flex;align-items:center;gap:8px 12px;margin-inline-start:auto}
+
+/* Pools feed */
+.pools-feed{display:grid;gap:0}
+.pools-header{padding:8px 12px;border-bottom:1px solid var(--line)}
+.pools-count{font-size:.78rem;color:var(--muted)}
+.pools-list{list-style:none;margin:0;padding:0;overflow:auto;max-height:300px}
+.pool-item{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .12s}
+.pool-item:hover{background:var(--hover)}
+.pool-item.selected{background:var(--selected)}
+.pool-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.pool-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.pool-token{display:grid;gap:2px;min-width:0}
+.pool-symbol{font-weight:650;font-size:.88rem}
+.pool-addr{font-size:.72rem;color:var(--muted);font-family:'SF Mono',monospace}
+.pool-stats{display:flex;gap:12px;text-align:right}
+.pool-price{font-weight:550;font-size:.82rem;font-variant-numeric:tabular-nums}
+.pool-liq{font-size:.78rem;color:var(--muted)}
+.pool-tags{display:flex;gap:6px;margin-top:6px}
+.pool-tag{font-size:.7rem;padding:2px 6px;border-radius:4px;background:var(--control);color:var(--muted)}
+.pool-tag.age{background:var(--warn-bg);color:var(--warn)}
+.pool-tag.active{background:var(--buy-bg);color:var(--buy)}
+.pools-empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:.85rem}

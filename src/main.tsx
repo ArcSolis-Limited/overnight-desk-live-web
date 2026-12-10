@@ -14,7 +14,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 import { AlertBell, ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
-import { type WithdrawalStatus } from './withdrawal-panel'
+import { type WithdrawalStatus } from './wallet-panel'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -283,10 +283,10 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
             charts={robinhood ? data?.chartData : pool && currentDetails?.candles ? { [pool.pool]: currentDetails.candles } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>
-          <TradePanel pool={pool} market={robinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
+          <TradePanel pool={pool} pools={visiblePools} market={robinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
             position={position} pending={pending} activity={activity}
             mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'} wallet={robinhood ? data?.wallet : undefined}
-            chain={chain} measure={measure}/>
+            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>
         </div>
         <aside className="terminal-rail" aria-label="Execution and desk controls">
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'}

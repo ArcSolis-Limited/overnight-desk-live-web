@@ -158,11 +158,12 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
   </ResizableCard>
 }
 
-export function TradePanel({ pool, market, position, pending, activity, mode, wallet, chain, measure }: {
-  pool?: Pool; market?: { trades: Trade[]; checkedAt: string }; position: Position | null;
+export function TradePanel({ pool, pools, market, position, pending, activity, mode, wallet, chain, measure, onSelectPool }: {
+  pool?: Pool; pools?: Pool[]; market?: { trades: Trade[]; checkedAt: string }; position: Position | null;
   pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; chain: Chain; measure: Measure
+  onSelectPool?: (pool: string) => void
 }) {
-  const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity'>('trades')
+  const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity' | 'pools'>('trades')
   const [filter, setFilter] = useState<'all' | 'buy' | 'sell' | 'mine'>('all')
   const multiplier = capMultiplier(pool)
   const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
@@ -170,7 +171,7 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
   return <ResizableCard resizeId="trades" className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
-        {(['trades', 'positions', 'orders', 'activity'] as const).map(value =>
+        {(['trades', 'positions', 'orders', 'activity', 'pools'] as const).map(value =>
           <Button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</Button>)}
       </div>
       {tab === 'trades' && <div className="trade-filters" aria-label="Trade filter">
@@ -205,5 +206,48 @@ export function TradePanel({ pool, market, position, pending, activity, mode, wa
         {hash && <a href={explorer + '/tx/' + hash} target="_blank" rel="noreferrer">View transaction ↗</a>}
       </div></li>
     })}</ol> : <p className="empty">No worker events recorded yet.</p>)}
+    {tab === 'pools' && onSelectPool && <PoolsFeed pools={pools ?? []} selected={pool?.pool} onSelect={onSelectPool}/>}
+    {tab === 'pools' && !onSelectPool && <p className="empty">Pool selection not available.</p>}
   </ResizableCard>
+}
+
+function PoolsFeed({ pools, selected, onSelect }: {
+  pools: Pool[]
+  selected?: string
+  onSelect: (pool: string) => void
+}) {
+  const short = (addr: string) => addr.slice(0, 6) + '…' + addr.slice(-4)
+  return <div className="pools-feed">
+    <div className="pools-header">
+      <span className="pools-count">{pools.length} pools discovered</span>
+    </div>
+    {pools.length > 0 ? (
+      <ul className="pools-list">{pools.map(pool => {
+        const isSelected = pool.pool === selected
+        const age = pool.createdAt ? Math.floor((Date.now() - Date.parse(pool.createdAt)) / 60000) : null
+        const feeBps = pool.feeBps ?? (pool.name?.match(/(\d+(?:\.\d+)?)\s*%$/)?.[1] ? Math.round(parseFloat(RegExp.$1) * 100) : undefined)
+        return <li key={pool.pool}
+          className={'pool-item' + (isSelected ? ' selected' : '')}
+          onClick={() => onSelect(pool.pool)}
+          role="button" tabIndex={0}
+          onKeyDown={e => e.key === 'Enter' && onSelect(pool.pool)}>
+          <div className="pool-row">
+            <div className="pool-token">
+              <span className="pool-symbol">{pool.symbol || pool.name?.split('/')[0]?.trim() || '?'}</span>
+              <span className="pool-addr">{short(pool.pool)}</span>
+            </div>
+            <div className="pool-stats">
+              <span className="pool-price">{pool.price != null ? '$' + pool.price.toFixed(pool.price < 0.01 ? 8 : pool.price < 1 ? 6 : 4) : '—'}</span>
+              <span className="pool-liq">{pool.liquidity != null ? '$' + (pool.liquidity/1000).toFixed(1) + 'K' : '—'}</span>
+            </div>
+          </div>
+          <div className="pool-tags">
+            {feeBps != null && <span className="pool-tag">{feeBps >= 100 ? feeBps/100 + '%' : feeBps + 'bps'}</span>}
+            {age != null && age < 60 && <span className="pool-tag age">{age}m old</span>}
+            {isSelected && <span className="pool-tag active">selected</span>}
+          </div>
+        </li>
+      })}</ul>
+    ) : <p className="pools-empty">Scanning for pools…</p>}
+  </div>
 }
