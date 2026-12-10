@@ -141,9 +141,9 @@ function PoolInfoPanel({ pool, stage }: { pool?: Pool; stage?: string }) {
   </div>
 }
 
-export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, status, refresh }: {
+export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh }: {
   pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
-  measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; status: string; refresh: () => void
+  measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; refresh: () => void
 }) {
   const [interval, setInterval] = useState(5)
   const host = useRef<HTMLDivElement>(null)
@@ -187,7 +187,6 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         {pool && <><span><small>Liquidity</small><strong>{compactUSD.format(pool.liquidity)}</strong></span>
           <span><small>5m buys / sells</small><strong>{pool.buys ?? '—'} / {pool.sells ?? '—'}</strong></span></>}
       </div>
-      <span className={'pill chart-status ' + (status === 'running' ? 'good' : '')}>{status}</span>
       <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
     </div>
     <PoolInfoPanel pool={pool} stage={pool?.stage}/>

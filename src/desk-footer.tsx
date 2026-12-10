@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { createPublicClient, erc20Abi, formatEther, formatUnits, http, isAddress, type Address } from 'viem'
 import { fetchRobinhoodPositionToken, fetchRobinhoodTokenPrice } from './markets'
 import { Button } from './ui'
@@ -63,8 +63,9 @@ function usePortfolio(wallet: string | undefined, position: Position | null) {
   return quote && quote.address === address && quote.positionPool === positionPool ? quote.value : undefined
 }
 
-export function DeskFooter({ wallet, position, walletOpen, walletButton, openWallet }: {
+export function DeskFooter({ wallet, position, walletOpen, walletButton, openWallet, status, telemetry }: {
   wallet?: string; position: Position | null; walletOpen: boolean
+  status: string; telemetry: ReactNode
   walletButton: RefObject<HTMLButtonElement>; openWallet: () => void
 }) {
   const quote = usePortfolio(wallet, position)
@@ -85,6 +86,10 @@ export function DeskFooter({ wallet, position, walletOpen, walletButton, openWal
         </svg>
         Wallets
       </Button>
+      <div className="footer-health">
+        {telemetry}
+        <span className={'pill ' + (status === 'running' ? 'good' : '')} role="status">{status}</span>
+      </div>
     </div>
   </footer>
 }

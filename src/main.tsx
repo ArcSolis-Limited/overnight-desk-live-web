@@ -282,13 +282,11 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
             selected={selectedPool} choose={setSelectedPool}
             charts={robinhood ? data?.chartData : pool && currentDetails?.candles ? { [pool.pool]: currentDetails.candles } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
-            chain={chain} status={status} refresh={() => refresh(v => v + 1)}/>
+            chain={chain} refresh={() => refresh(v => v + 1)}/>
           <TradePanel pool={pool} market={robinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
             position={position} pending={pending} activity={activity}
             mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'} wallet={robinhood ? data?.wallet : undefined}
             chain={chain} measure={measure}/>
-          {robinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
-            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
         </div>
         <aside className="terminal-rail" aria-label="Execution and desk controls">
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'}
@@ -298,6 +296,8 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       </div>
     </div></main>
     <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
+      status={status} telemetry={robinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
     <WalletPanel wallet={data?.wallet} balance={undefined} theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}

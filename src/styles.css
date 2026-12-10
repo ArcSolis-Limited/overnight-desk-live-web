@@ -55,7 +55,7 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .side-buy{color:var(--buy);text-transform:capitalize}.side-sell{color:var(--sell);text-transform:capitalize}
 .activity{list-style:none;padding:0;margin:0}.activity li{border-top:1px solid var(--line);padding:9px 14px;display:grid;grid-template-columns:160px 1fr;gap:8px;font-size:.8rem}
 .activity time{color:var(--muted);padding-top:2px}.activity p{margin:0 0 3px;white-space:pre-line;overflow-wrap:anywhere}
-.updates{flex-wrap:wrap;font-size:.72rem;color:var(--muted);margin:10px 0 14px}.updates b{font-weight:550;color:var(--text)}
+.updates{flex-wrap:wrap;font-size:.72rem;color:var(--muted);margin:0}.updates b{font-weight:550;color:var(--text)}
 .position-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 11px;padding:8px 0;border-block:1px solid var(--line)}
 .position-strip dt,.rail-signer span{font-size:.74rem;color:var(--muted)}.position-strip dd{font-weight:650;font-size:.82rem;margin:3px 0 0;overflow-wrap:anywhere}
 .segments{display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:8px;margin:0 0 9px}
@@ -260,3 +260,6 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   background: var(--warn-bg);
   border-radius: 4px;
 }
+
+.desk-footer-inner,.footer-health{flex-wrap:wrap}
+.footer-health{display:flex;align-items:center;gap:8px 12px;margin-inline-start:auto}
