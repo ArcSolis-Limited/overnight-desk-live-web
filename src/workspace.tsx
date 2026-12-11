@@ -163,7 +163,7 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
   pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; chain: Chain; measure: Measure
   onSelectPool?: (pool: string) => void
 }) {
-  const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity' | 'pools'>('trades')
+  const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity' | 'pools'>('pools')
   const [filter, setFilter] = useState<'all' | 'buy' | 'sell' | 'mine'>('all')
   const multiplier = capMultiplier(pool)
   const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
