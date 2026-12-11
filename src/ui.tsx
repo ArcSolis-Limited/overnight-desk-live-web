@@ -1,5 +1,5 @@
 // React adapters for the shadcn/ui slots used by the paper desk.
-import { forwardRef, useRef, useState, type ComponentPropsWithoutRef, type ElementRef, type ElementType } from 'react'
+import { forwardRef, useId, useRef, useState, type ComponentPropsWithoutRef, type ElementRef, type ElementType, type ReactNode } from 'react'
 
 function slot<T extends 'button' | 'section' | 'div' | 'h2' | 'p' | 'label' | 'input' | 'table' | 'thead' | 'tbody' | 'tr' | 'th' | 'td'>(tag: T, name: string) {
   return forwardRef<ElementRef<T>, ComponentPropsWithoutRef<T>>(({ className, ...props }, ref) => {
@@ -58,6 +58,40 @@ export const CardContent = slot('div', 'card-content')
 export const Field = slot('div', 'field')
 export const Label = slot('label', 'label')
 export const Input = slot('input', 'input')
+
+type NativeSelectProps = Omit<ComponentPropsWithoutRef<'select'>, 'children'> & {
+  label?: string
+  description?: string
+  error?: string
+  hint?: string
+  children: ReactNode
+}
+
+export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
+  { label, description, error, hint, id: idProp, className, children, ...props }, ref
+) {
+  const generatedId = useId()
+  const id = idProp ?? generatedId
+  const describedBy = [
+    description ? `${id}-description` : '',
+    error ? `${id}-error` : '',
+    hint ? `${id}-hint` : '',
+  ].filter(Boolean).join(' ') || undefined
+  return (
+    <div className="native-select-field">
+      {label && <label className="native-select-label" htmlFor={id}>{label}</label>}
+      {description && <p className="native-select-description" id={`${id}-description`}>{description}</p>}
+      <select ref={ref} id={id} className={'native-select ' + (className ?? '')}
+        aria-invalid={error ? true : undefined} aria-describedby={describedBy} {...props}>
+        {children}
+      </select>
+      {error
+        ? <p className="native-select-error" id={`${id}-error`} role="alert">{error}</p>
+        : hint ? <p className="native-select-hint" id={`${id}-hint`}>{hint}</p> : null}
+    </div>
+  )
+})
+
 export const Table = slot('table', 'table')
 export const TableHeader = slot('thead', 'table-header')
 export const TableBody = slot('tbody', 'table-body')

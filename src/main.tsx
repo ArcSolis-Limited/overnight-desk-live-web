@@ -14,7 +14,15 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 import { AlertBell, ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
-import { type WithdrawalStatus } from './wallet-panel'
+import {
+  errorMessage,
+  withdrawalListQuery,
+  withdrawalReadQuery,
+  withdrawalMutation,
+  type Withdrawal,
+  type WithdrawalDraft,
+  withdrawalEnum,
+} from './withdrawal'
 
 type Snapshot = {
   mode: 'shadow' | 'live'
@@ -48,11 +56,21 @@ if (configured) {
   })
 }
 const client = configured ? generateClient() : null
+
+type GraphQLResult<T> = { data?: T; errors?: { message: string }[] }
+
+async function graphqlRequest<T>(options: {
+  query: string
+  variables?: Record<string, unknown>
+  authMode?: 'userPool' | 'apiKey' | 'iam' | 'oidc'
+}): Promise<GraphQLResult<T>> {
+  const result = await client!.graphql(options)
+  if (!('data' in result)) throw new Error('Unexpected GraphQL response.')
+  return result as GraphQLResult<T>
+}
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
 const statusQuery = 'query RobinhoodStatus { robinhoodStatus robinhoodRisk { ' + riskFields + ' } }'
 const riskMutation = 'mutation SaveRisk($settings: RiskUpdate!) { saveRobinhoodRisk(settings: $settings) { ' + riskFields + ' } }'
-const withdrawalStatusQuery = 'query WithdrawalStatus { readWithdrawal { id status amount to requestedAt txHash error } }'
-const withdrawalMutation = 'mutation RequestWithdrawal($withdrawal: WithdrawalRequest!) { requestRobinhoodWithdrawal(withdrawal: $withdrawal) { id status amount to requestedAt txHash error } }'
 type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
 const toastKey = 'overnight-live-toasts'
@@ -112,7 +130,9 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [toastsEnabled])
   const [data, setData] = useState<Snapshot | null>(null)
   const [risk, setRisk] = useState<Risk | null>(null)
-  const [withdrawal, setWithdrawal] = useState<WithdrawalStatus | null>(null)
+  const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([])
+  const [withdrawalsLoading, setWithdrawalsLoading] = useState(true)
+  const [withdrawalsError, setWithdrawalsError] = useState('')
   const [selectedPool, setSelectedPool] = useState('')
   const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
   const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
@@ -205,29 +225,57 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     refresh(v => v + 1)
   }
   
-  async function fetchWithdrawalStatus() {
+  const loadWithdrawals = useCallback(async (options?: { silent?: boolean }) => {
+    if (!options?.silent) setWithdrawalsLoading(true)
     try {
-      const result = await client!.graphql<{ readWithdrawal: WithdrawalStatus | null }>({
-        query: withdrawalStatusQuery, authMode: 'userPool'
+      const result = await graphqlRequest<{ listWithdrawals: Withdrawal[] }>({
+        query: withdrawalListQuery,
+        authMode: 'userPool',
       })
-      if ('data' in result && !result.errors?.length) {
-        setWithdrawal(result.data?.readWithdrawal ?? null)
+      if (result.errors?.length) {
+        throw new Error(result.errors[0]?.message ?? 'Couldn’t load withdrawals.')
       }
-    } catch { /* Silently fail - withdrawal may not exist */ }
-  }
-  
-  async function saveWithdrawal(amount: number, to: string) {
-    const result = await client!.graphql<{ requestRobinhoodWithdrawal: WithdrawalStatus }>({
-      query: withdrawalMutation,
-      variables: { withdrawal: { amount, to, requestedAt: new Date().toISOString() } },
-      authMode: 'userPool'
-    })
-    if (!('data' in result) || result.errors?.length || !result.data?.requestRobinhoodWithdrawal) {
-      throw new Error('Withdrawal request failed')
+      const rows = result.data?.listWithdrawals
+      setWithdrawals(Array.isArray(rows) ? rows : [])
+      setWithdrawalsError('')
+    } catch (error) {
+      setWithdrawalsError(errorMessage(error))
+    } finally {
+      if (!options?.silent) setWithdrawalsLoading(false)
     }
-    setWithdrawal(result.data.requestRobinhoodWithdrawal)
-    refresh(v => v + 1)
-  }
+  }, [])
+
+  const saveWithdrawalDraft = useCallback(async (draft: WithdrawalDraft) => {
+    const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
+      query: withdrawalMutation,
+      variables: {
+        withdrawal: {
+          chain: withdrawalEnum(draft.chain),
+          amount: draft.amount,
+          destination: draft.destination,
+          requestedAt: new Date().toISOString(),
+        },
+      },
+      authMode: 'userPool',
+    })
+    if (result.errors?.length) {
+      throw new Error(result.errors[0]?.message ?? 'Withdrawal request failed.')
+    }
+    const created = result.data?.requestWithdrawal
+    if (!created) throw new Error('Withdrawal request failed.')
+    setWithdrawals(previous => [created, ...previous.filter(item => item.id !== created.id)])
+    setWithdrawalsError('')
+    try {
+      const readResult = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
+        query: withdrawalReadQuery,
+        variables: { id: created.id },
+        authMode: 'userPool',
+      })
+      const fresh = readResult.data?.readWithdrawal
+      if (fresh) setWithdrawals(previous => [fresh, ...previous.filter(item => item.id !== fresh.id)])
+    } catch { /* The mutation response is authoritative for the new request. */ }
+    return created
+  }, [])
 
   useEffect(() => {
     if (!data) return
@@ -241,11 +289,15 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [data, notify])
   
   useEffect(() => {
-    if (!robinhood) return
-    const timer = setInterval(fetchWithdrawalStatus, 60_000)
-    void fetchWithdrawalStatus()
-    return () => clearInterval(timer)
-  }, [robinhood, version])
+    let stale = false
+    async function poll(silent: boolean) {
+      if (stale) return
+      await loadWithdrawals(silent ? { silent: true } : undefined)
+    }
+    void poll(false)
+    const timer = setInterval(() => { if (!stale) void poll(true) }, 30_000)
+    return () => { stale = true; clearInterval(timer) }
+  }, [loadWithdrawals, version])
 
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = robinhood
@@ -299,9 +351,11 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       status={status} telemetry={robinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
-    <WalletFloat wallet={data?.wallet} balance={undefined} theme={theme} registerLock={registerWalletLock}
+    <WalletFloat theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
-      withdrawal={withdrawal} saveWithdrawal={saveWithdrawal} notify={notify}/>
+      withdrawals={withdrawals} withdrawalsLoading={withdrawalsLoading}
+      withdrawalsError={withdrawalsError} onReloadWithdrawals={() => void loadWithdrawals({ silent: true })}
+      saveWithdrawal={saveWithdrawalDraft} maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={notify}/>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}
     </div>

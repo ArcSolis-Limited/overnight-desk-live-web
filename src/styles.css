@@ -280,13 +280,137 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 }
 .balance-value small { font-size: .7em; color: var(--muted); font-weight: 500; }
 
-/* Withdrawal section */
-.withdrawal-section { margin-top: 12px; }
+/* Withdrawal flow */
+.wallet-panel { display: grid; gap: 18px; }
+.withdrawal-form { min-width: 0; }
+.withdrawal-fields {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.withdrawal-fields-grid { display: grid; gap: 11px; }
+.withdrawal-field { display: grid; gap: 4px; min-width: 0; }
+.withdrawal-field .label-text {
+  display: block;
+  font-size: .75rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.withdrawal-field-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+.withdrawal-field-row .form-notice { flex: 1; margin: 0; }
+.native-select-field { display: grid; gap: 5px; min-width: 0; }
+.native-select-label { font-size: .75rem; color: var(--muted); }
+.native-select-description, .native-select-hint { margin: 0; font-size: .79rem; color: var(--muted); line-height: 1.4; }
+.native-select { width: 100%; min-height: 38px; padding: .5rem .65rem; font-size: .82rem; }
+.native-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.native-select:disabled { opacity: .55; cursor: not-allowed; }
+.native-select-error { margin: 0; font-size: .79rem; color: var(--sell); line-height: 1.4; }
+.form-error {
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--sell-bg);
+  color: var(--sell);
+  font-size: .79rem;
+  line-height: 1.4;
+}
+.form-error-summary { margin-top: 1px; }
+.withdrawal-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.withdrawal-form-actions .form-notice { margin: 0; }
+.withdrawal-history { display: grid; gap: 9px; min-width: 0; }
+.withdrawal-history .section-header { margin-bottom: 0; }
+.withdrawal-history .section-header h3 { font-size: .82rem; }
+.withdrawal-history h4 {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: .7rem;
+  font-weight: 650;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.withdrawal-history h4:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.withdrawal-cards { display: grid; gap: 7px; }
+.withdrawal-card {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--raised);
+}
+.withdrawal-card--active { border-color: var(--accent); }
+.withdrawal-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+.withdrawal-chain { color: var(--muted); font-size: .74rem; }
+.withdrawal-amount {
+  margin-left: auto;
+  font-size: .86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.withdrawal-details { display: grid; gap: 6px; margin: 0; }
+.withdrawal-details > div {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 7px;
+}
+.withdrawal-details dt { color: var(--muted); font-size: .73rem; }
+.withdrawal-details dd { margin: 0; min-width: 0; font-size: .78rem; }
+.withdrawal-copy-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.withdrawal-address,
+.withdrawal-id {
+  min-width: 0;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: .72rem;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.withdrawal-id { color: var(--muted); }
+.copy-button {
+  flex: none;
+  padding: 2px 6px;
+  font-size: .7rem;
+  background: transparent;
+  border-color: var(--line);
+}
+.copy-button:hover:not(:disabled) { background: var(--hover); }
+.tx-link { margin-top: 7px; text-decoration: none; }
+.tx-link:hover { text-decoration: underline; }
+.withdrawal-note {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: .77rem;
+  line-height: 1.4;
+}
+.withdrawal-card .withdrawal-error { margin-top: 7px; }
 .section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 9px;
 }
 .section-header h3 { margin: 0; font-size: .9rem; }
 .status-pill {
@@ -300,57 +424,27 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .status-pill.pending { background: var(--warn-bg); color: var(--warn); }
 .status-pill.completed { background: var(--buy-bg); color: var(--buy); }
 .status-pill.failed { background: var(--sell-bg); color: var(--sell); }
-.withdrawal-status { display: grid; gap: 12px; }
-.withdrawal-details {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  background: var(--raised);
-  border-radius: 8px;
-}
-.detail-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-}
-.detail-label { font-size: .78rem; color: var(--muted); }
-.detail-value { font-weight: 600; font-size: .85rem; }
-.detail-value.mono { font-family: 'SF Mono', 'Fira Code', monospace; font-size: .8rem; }
-.tx-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  background: var(--selected);
-  border-radius: 8px;
-  font-size: .82rem;
-  font-weight: 600;
-}
+.status-pill.processing { background: var(--warn-bg); color: var(--warn); }
+.status-pill.unknown { background: var(--selected); color: var(--muted); }
+.form-notice { font-size: .8rem; color: var(--muted); }
 .withdrawal-error {
   padding: 10px 12px;
+  border-radius: 8px;
   background: var(--sell-bg);
   color: var(--sell);
-  border-radius: 8px;
   font-size: .82rem;
 }
-
-/* Form grid */
-.withdrawal-form { display: grid; gap: 14px; }
-.form-grid { display: grid; gap: 12px; }
-.form-grid .label-text {
-  display: block;
-  font-size: .75rem;
-  color: var(--muted);
-  margin-bottom: 4px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
-.form-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.form-notice { font-size: .8rem; color: var(--muted); }
 
 /* Pool info panel styles */
 .pool-info-strip {
