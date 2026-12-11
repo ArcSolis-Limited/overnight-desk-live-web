@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/api'
@@ -142,6 +142,17 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   const robinhood = chain.id === 'robinhood'
   const visiblePools = robinhood ? data?.pools ?? [] : publicPools?.chain === chain.id ? publicPools.rows : []
   const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
+  const preferredPool = useMemo(() => {
+    const rows = data?.pools ?? []
+    return rows.find(row => /discovered/i.test(row.stage ?? '')) ?? rows[rows.length - 1] ?? rows[0]
+  }, [data?.pools])
+  useEffect(() => {
+    if (!preferredPool) return
+    setSelectedPool(current => {
+      if (current && (data?.pools ?? []).some(row => row.pool === current)) return current
+      return preferredPool.pool
+    })
+  }, [preferredPool?.pool, data?.pools])
   const pool = basePool && metadata?.pool === basePool.pool && robinhood
     ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
     : basePool
