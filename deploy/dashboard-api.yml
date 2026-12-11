@@ -40,6 +40,21 @@ Resources:
         AwsRegion: !Ref AWS::Region
         DefaultAction: ALLOW
       XrayEnabled: false
+  WithdrawalTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: overnight-desk-live-withdrawals
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
   DeskSchema:
     Type: AWS::AppSync::GraphQLSchema
     Properties:
@@ -48,7 +63,12 @@ Resources:
         type Query {
           robinhoodStatus: String @aws_auth(cognito_groups: ["DeskOperators"])
           robinhoodRisk: RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
-          readWithdrawal: WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
+          listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! @aws_auth(cognito_groups: ["DeskOperators"])
+          readWithdrawal(id: ID!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
+        }
+        enum WithdrawalChain {
+          ROBINHOOD
+          ETHEREUM
         }
         type RiskSettings {
           sizeBps: Int
@@ -66,21 +86,24 @@ Resources:
         }
         type WithdrawalStatus {
           id: String!
+          chain: WithdrawalChain!
+          amount: String!
+          destination: String!
           status: String!
-          amount: Float!
-          to: String!
           requestedAt: String!
+          updatedAt: String!
           txHash: String
           error: String
         }
         input WithdrawalRequest {
-          amount: Float!
-          to: String!
+          chain: WithdrawalChain!
+          amount: String!
+          destination: String!
           requestedAt: String!
         }
         type Mutation {
           saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
-          requestRobinhoodWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
+          requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
         }
         schema { query: Query mutation: Mutation }
   DeskReader:
@@ -157,7 +180,9 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem]
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
                 Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-status
                 Condition:
                   ForAllValues:StringEquals:
@@ -178,18 +203,17 @@ Resources:
                 aws:SourceAccount: !Ref AWS::AccountId
                 aws:SourceArn: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/${DeskApi.ApiId}
       Policies:
-        - PolicyName: PendingWithdrawal
+        - PolicyName: WithdrawalTable
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
-                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-status
-                Condition:
-                  ForAllValues:StringEquals:
-                    dynamodb:LeadingKeys: [pending-withdrawal]
-                  'Null':
-                    dynamodb:LeadingKeys: 'false'
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Scan
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-withdrawals
   RiskSource:
     Type: AWS::AppSync::DataSource
     Properties:
@@ -209,7 +233,7 @@ Resources:
       ServiceRoleArn: !GetAtt WithdrawalReaderWriter.Arn
       DynamoDBConfig:
         AwsRegion: !Ref AWS::Region
-        TableName: overnight-desk-live-status
+        TableName: overnight-desk-live-withdrawals
   ReadRisk:
     Type: AWS::AppSync::Resolver
     DependsOn: DeskSchema
@@ -278,13 +302,61 @@ Resources:
       Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
       Code: |
         import { util } from '@aws-appsync/utils';
-        export function request() {
-          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: 'pending-withdrawal' }), consistentRead: true };
+        function publicItem(item) {
+          function text(item, name) { return item[name] ? item[name].S : ''; }
+          return {
+            id: item.id.S,
+            chain: item.chain.S,
+            amount: item.amount.S,
+            destination: item.destination.S,
+            status: item.status.S,
+            requestedAt: text(item, 'requestedAt'),
+            updatedAt: text(item, 'updatedAt'),
+            txHash: item.txHash ? item.txHash.S : undefined,
+            error: item.error ? item.error.S : undefined,
+          };
+        }
+        export function request(ctx) {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.id }), consistentRead: true };
         }
         export function response(ctx) {
           if (ctx.error) util.error('Withdrawal status unavailable');
-          if (ctx.result) return ctx.result;
-          return null;
+          return ctx.result ? publicItem(ctx.result) : null;
+        }
+  ListWithdrawals:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: listWithdrawals
+      DataSourceName: !GetAtt WithdrawalSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        function publicItem(item) {
+          function text(item, name) { return item[name] ? item[name].S : ''; }
+          return {
+            id: item.id.S,
+            chain: item.chain.S,
+            amount: item.amount.S,
+            destination: item.destination.S,
+            status: item.status.S,
+            requestedAt: text(item, 'requestedAt'),
+            updatedAt: text(item, 'updatedAt'),
+            txHash: item.txHash ? item.txHash.S : undefined,
+            error: item.error ? item.error.S : undefined,
+          };
+        }
+        export function request(ctx) {
+          const limit = ctx.args.limit !== undefined ? ctx.args.limit : 20;
+          return { operation: 'Scan', limit: Math.min(Math.max(limit, 1), 50) };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Withdrawal history unavailable');
+          const items = ctx.result && ctx.result.items ? ctx.result.items : [];
+          return items.map(publicItem);
         }
   RequestWithdrawal:
     Type: AWS::AppSync::Resolver
@@ -292,37 +364,39 @@ Resources:
     Properties:
       ApiId: !GetAtt DeskApi.ApiId
       TypeName: Mutation
-      FieldName: requestRobinhoodWithdrawal
+      FieldName: requestWithdrawal
       DataSourceName: !GetAtt WithdrawalSource.Name
       Kind: UNIT
       Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          const { amount, to, requestedAt } = ctx.args.withdrawal;
-          if (amount <= 0 || amount > 10000) {
-            util.error('Withdrawal amount out of range', 'ValidationError');
+          const withdrawal = ctx.args.withdrawal;
+          const amount = withdrawal.amount;
+          const destination = withdrawal.destination;
+          const requestedAt = withdrawal.requestedAt;
+          if (amount.length === 0 || amount === '0') {
+            util.error('Invalid amount');
           }
-          if (!/^0x[a-f\d]{40}$/i.test(to)) {
-            util.error('Invalid destination address', 'ValidationError');
+          if (destination.substring(0, 2) !== '0x' || destination.length !== 42) {
+            util.error('Invalid destination address');
           }
-          const id = util.autoId();
+          if (!requestedAt) {
+            util.error('Invalid requestedAt');
+          }
+          const id = 'withdrawal-' + util.autoId();
+          const item = { id: id, chain: withdrawal.chain, amount: amount, destination: destination, status: 'pending', requestedAt: requestedAt, updatedAt: requestedAt, attempts: 0 };
+          ctx.stash.result = item;
           return {
             operation: 'PutItem',
-            key: util.dynamodb.toMapValues({ id: 'pending-withdrawal' }),
-            attributeValues: util.dynamodb.toMapValues({
-              id,
-              status: 'pending',
-              amount,
-              to,
-              requestedAt
-            }),
-            condition: { expression: 'attribute_not_exists(id)' }
+            key: util.dynamodb.toMapValues({ id: id }),
+            attributeValues: util.dynamodb.toMapValues(item),
+            condition: { expression: 'attribute_not_exists(id)' },
           };
         }
         export function response(ctx) {
-          if (ctx.error) util.error('Withdrawal request already pending or failed', 'WithdrawalWriteFailed');
-          return ctx.result;
+          if (ctx.error) util.error('Could not create withdrawal request');
+          return ctx.stash.result;
         }
 Outputs:
   UserPoolId:
