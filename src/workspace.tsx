@@ -206,48 +206,58 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
         {hash && <a href={explorer + '/tx/' + hash} target="_blank" rel="noreferrer">View transaction ↗</a>}
       </div></li>
     })}</ol> : <p className="empty">No worker events recorded yet.</p>)}
-    {tab === 'pools' && onSelectPool && <PoolsFeed pools={pools ?? []} selected={pool?.pool} onSelect={onSelectPool}/>}
+    {tab === 'pools' && onSelectPool && <PoolsTable pools={pools ?? []} selected={pool?.pool} onSelect={onSelectPool} chain={chain}/>}
     {tab === 'pools' && !onSelectPool && <p className="empty">Pool selection not available.</p>}
   </ResizableCard>
 }
 
-function PoolsFeed({ pools, selected, onSelect }: {
+function PoolsTable({ pools, selected, onSelect, chain }: {
   pools: Pool[]
   selected?: string
   onSelect: (pool: string) => void
+  chain: Chain
 }) {
-  const short = (addr: string) => addr.slice(0, 6) + '…' + addr.slice(-4)
-  return <div className="pools-feed">
+  return <div className="pools-table-wrap">
     <div className="pools-header">
       <span className="pools-count">{pools.length} pools discovered</span>
     </div>
     {pools.length > 0 ? (
-      <ul className="pools-list">{pools.map(pool => {
-        const isSelected = pool.pool === selected
-        const age = pool.createdAt ? Math.floor((Date.now() - Date.parse(pool.createdAt)) / 60000) : null
-        const feeBps = pool.feeBps ?? (pool.name?.match(/(\d+(?:\.\d+)?)\s*%$/)?.[1] ? Math.round(parseFloat(RegExp.$1) * 100) : undefined)
-        return <li key={pool.pool}
-          className={'pool-item' + (isSelected ? ' selected' : '')}
-          onClick={() => onSelect(pool.pool)}
-          role="button" tabIndex={0}
-          onKeyDown={e => e.key === 'Enter' && onSelect(pool.pool)}>
-          <div className="pool-row">
-            <div className="pool-token">
-              <span className="pool-symbol">{pool.symbol || pool.name?.split('/')[0]?.trim() || '?'}</span>
-              <span className="pool-addr">{short(pool.pool)}</span>
-            </div>
-            <div className="pool-stats">
-              <span className="pool-price">{pool.price != null ? '$' + pool.price.toFixed(pool.price < 0.01 ? 8 : pool.price < 1 ? 6 : 4) : '—'}</span>
-              <span className="pool-liq">{pool.liquidity != null ? '$' + (pool.liquidity/1000).toFixed(1) + 'K' : '—'}</span>
-            </div>
-          </div>
-          <div className="pool-tags">
-            {feeBps != null && <span className="pool-tag">{feeBps >= 100 ? feeBps/100 + '%' : feeBps + 'bps'}</span>}
-            {age != null && age < 60 && <span className="pool-tag age">{age}m old</span>}
-            {isSelected && <span className="pool-tag active">selected</span>}
-          </div>
-        </li>
-      })}</ul>
+      <div className="table-container pools-table">
+        <Table aria-label="Discovered pools">
+          <TableHeader><TableRow>
+            <TableHead>Pool</TableHead>
+            <TableHead>Price</TableHead>
+            <TableHead>Liquidity</TableHead>
+            <TableHead>Status</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{pools.map(pool => {
+            const isSelected = pool.pool === selected
+            const fee = pool.feeBps ?? deriveFeeFromName(pool.name)
+            const status = pool.stage || (fee != null ? formatFeeBps(fee) : 'Discovered')
+            return <TableRow key={pool.pool} className={isSelected ? 'selected' : ''}>
+              <TableCell>
+                <div className="pool-cell">
+                  <span className="pool-symbol">{pool.symbol || pool.name.split('/')[0]?.trim() || '?'}</span>
+                  <a className="pool-addr" href={chain.explorer + '/address/' + pool.pool} target="_blank" rel="noopener noreferrer" title={pool.pool}>
+                    {short(pool.pool)}
+                  </a>
+                </div>
+              </TableCell>
+              <TableCell>{price.format(pool.price)}</TableCell>
+              <TableCell>{compactUSD.format(pool.liquidity)}</TableCell>
+              <TableCell>
+                <div className="pools-status">
+                  <span>{status}</span>
+                  {fee != null && <span className="pools-fee">{formatFeeBps(fee)}</span>}
+                  <Button type="button" className="pools-use" aria-pressed={isSelected} onClick={() => onSelect(pool.pool)}>
+                    {isSelected ? 'Selected' : 'Use'}
+                  </Button>
+                </div>
+              </TableCell>
+            </TableRow>
+          })}</TableBody>
+        </Table>
+      </div>
     ) : <p className="pools-empty">Scanning for pools…</p>}
   </div>
 }
