@@ -36,25 +36,10 @@ Resources:
       Name: overnight-desk-live-status
       AuthenticationType: AMAZON_COGNITO_USER_POOLS
       UserPoolConfig:
-        UserPoolId: !Ref OperatorPool
+        UserPoolId: eu-west-2_DafYlrccT
         AwsRegion: !Ref AWS::Region
         DefaultAction: ALLOW
       XrayEnabled: false
-  WithdrawalTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: overnight-desk-live-withdrawals
-      BillingMode: PAY_PER_REQUEST
-      SSESpecification:
-        SSEEnabled: true
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      AttributeDefinitions:
-        - AttributeName: id
-          AttributeType: S
-      KeySchema:
-        - AttributeName: id
-          KeyType: HASH
   DeskSchema:
     Type: AWS::AppSync::GraphQLSchema
     Properties:
@@ -63,12 +48,15 @@ Resources:
         type Query {
           robinhoodStatus: String @aws_auth(cognito_groups: ["DeskOperators"])
           robinhoodRisk: RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
+          getStatus(key: String!): String @aws_auth(cognito_groups: ["DeskOperators"])
+          getRisk(key: String!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
           listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! @aws_auth(cognito_groups: ["DeskOperators"])
           readWithdrawal(id: ID!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
         }
         enum WithdrawalChain {
           ROBINHOOD
           ETHEREUM
+          ELYSIUM
         }
         type RiskSettings {
           sizeBps: Int
@@ -103,6 +91,7 @@ Resources:
         }
         type Mutation {
           saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
+          saveRisk(key: String!, settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
           requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
         }
         schema { query: Query mutation: Mutation }
@@ -127,11 +116,6 @@ Resources:
               - Effect: Allow
                 Action: dynamodb:GetItem
                 Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-status
-                Condition:
-                  ForAllValues:StringEquals:
-                    dynamodb:LeadingKeys: [robinhood]
-                  'Null':
-                    dynamodb:LeadingKeys: 'false'
   DeskStatusSource:
     Type: AWS::AppSync::DataSource
     Properties:
@@ -184,11 +168,6 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
                 Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-status
-                Condition:
-                  ForAllValues:StringEquals:
-                    dynamodb:LeadingKeys: [robinhood-risk]
-                  'Null':
-                    dynamodb:LeadingKeys: 'false'
   WithdrawalReaderWriter:
     Type: AWS::IAM::Role
     Properties:
@@ -279,6 +258,81 @@ Resources:
           return {
             operation: 'PutItem',
             key: util.dynamodb.toMapValues({ id: 'robinhood-risk' }),
+            attributeValues: util.dynamodb.toMapValues({ settings: JSON.stringify(settings), revision: nextRevision }),
+            condition: revision === '' ? { expression: 'attribute_not_exists(id)' } : {
+              expression: 'revision = :revision',
+              expressionValues: util.dynamodb.toMapValues({ ':revision': revision }),
+            }
+          };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not save settings. Refresh to load the latest version.', 'RiskWriteFailed');
+          return ctx.stash.result;
+        }
+  GetStatus:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: getStatus
+      DataSourceName: !GetAtt DeskStatusSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.key }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Desk snapshot unavailable');
+          return ctx.result && ctx.result.snapshot ? ctx.result.snapshot : null;
+        }
+  GetRisk:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: getRisk
+      DataSourceName: !GetAtt RiskSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.key }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Risk settings unavailable');
+          if (ctx.result) return { ...JSON.parse(ctx.result.settings), revision: ctx.result.revision };
+          return { sizeBps: null, liquidityUsd: 20000, takeProfitBps: 2500, paused: false, revision: '' };
+        }
+  SaveRisk:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Mutation
+      FieldName: saveRisk
+      DataSourceName: !GetAtt RiskSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
+              liquidityUsd < 0 || liquidityUsd > 1000000000 ||
+              takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
+            util.error('Risk values out of range', 'ValidationError');
+          }
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const nextRevision = util.autoId();
+          ctx.stash.result = { ...settings, revision: nextRevision };
+          return {
+            operation: 'PutItem',
+            key: util.dynamodb.toMapValues({ id: ctx.args.key }),
             attributeValues: util.dynamodb.toMapValues({ settings: JSON.stringify(settings), revision: nextRevision }),
             condition: revision === '' ? { expression: 'attribute_not_exists(id)' } : {
               expression: 'revision = :revision',
@@ -400,8 +454,8 @@ Resources:
         }
 Outputs:
   UserPoolId:
-    Value: !Ref OperatorPool
+    Value: eu-west-2_DafYlrccT
   UserPoolClientId:
-    Value: !Ref WebClient
+    Value: 1la5s9tpibunpkovtqesh2bdi
   GraphqlEndpoint:
     Value: !GetAtt DeskApi.GraphQLUrl

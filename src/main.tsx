@@ -67,8 +67,8 @@ async function graphqlRequest<T>(options: {
   return result as GraphQLResult<T>
 }
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
-const statusQuery = 'query RobinhoodStatus { robinhoodStatus robinhoodRisk { ' + riskFields + ' } }'
-const riskMutation = 'mutation SaveRisk($settings: RiskUpdate!) { saveRobinhoodRisk(settings: $settings) { ' + riskFields + ' } }'
+const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } }'
+const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
 const toastKey = 'overnight-live-toasts'
@@ -134,8 +134,10 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   const [publicPools, setPublicPools] = useState<{ chain: string; rows: Pool[]; failed?: boolean }>()
   const [publicDetails, setPublicDetails] = useState<{ key: string; data: Awaited<ReturnType<typeof fetchPoolDetails>> }>()
   const [metadata, setMetadata] = useState<Pool>()
-  const robinhood = chain.id === 'robinhood'
-  const visiblePools = robinhood ? data?.pools ?? [] : publicPools?.chain === chain.id ? publicPools.rows : []
+  const isRobinhood = chain.id === 'robinhood'
+  const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
+  const workerRiskKey = workerKey + '-risk'
+  const visiblePools = isRobinhood ? data?.pools ?? [] : publicPools?.chain === chain.id ? publicPools.rows : []
   const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
   const preferredPool = useMemo(() => {
     const rows = data?.pools ?? []
@@ -148,12 +150,12 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       return preferredPool.pool
     })
   }, [preferredPool?.pool, data?.pools])
-  const pool = basePool && metadata?.pool === basePool.pool && robinhood
+  const pool = basePool && metadata?.pool === basePool.pool && isRobinhood
     ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
     : basePool
   const poolAddress = basePool?.pool
   const detailsKey = chain.id + ':' + poolAddress
-  const activity = robinhood ? data?.activity ?? [] : []
+  const activity = isRobinhood ? data?.activity ?? [] : []
   const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -164,13 +166,13 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await client!.graphql<{ robinhoodStatus: string | null; robinhoodRisk: Risk | null }>({
-          query: statusQuery, authMode: 'userPool'
+        const result = await client!.graphql<{ getStatus: string | null; getRisk: Risk | null }>({
+          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey }, authMode: 'userPool'
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
-          setData(result.data?.robinhoodStatus ? JSON.parse(result.data.robinhoodStatus) : null)
-          setRisk(result.data?.robinhoodRisk ?? null)
+          setData(result.data?.getStatus ? JSON.parse(result.data.getStatus) : null)
+          setRisk(result.data?.getRisk ?? null)
           setError('')
         }
       } catch {
@@ -187,7 +189,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [version])
 
   useEffect(() => {
-    if (robinhood) return
+    if (isRobinhood) return
     const controller = new AbortController()
     async function load() {
       try {
@@ -202,14 +204,14 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     void load()
     const timer = setInterval(load, 60_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, robinhood, version])
+  }, [chain, isRobinhood, version])
 
   useEffect(() => {
     if (!poolAddress) return
     const controller = new AbortController()
     const address = poolAddress
     async function load() {
-      if (robinhood) {
+      if (isRobinhood) {
         try {
           const [found] = await fetchPools(chain, controller.signal, address)
           if (!controller.signal.aborted) setMetadata(found)
@@ -222,12 +224,14 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     void load()
     const timer = setInterval(load, 60_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, detailsKey, poolAddress, robinhood, version])
+  }, [chain, detailsKey, poolAddress, isRobinhood, version])
 
   async function saveRisk(settings: Risk) {
-    const result = await client!.graphql({ query: riskMutation, variables: { settings }, authMode: 'userPool' })
-    if (!('data' in result) || result.errors?.length || !result.data?.saveRobinhoodRisk) throw new Error('Risk save failed')
-    setRisk(result.data.saveRobinhoodRisk)
+    const result = await client!.graphql<{ saveRisk: Risk | null }>({
+      query: riskMutation, variables: { riskKey: workerRiskKey, settings }, authMode: 'userPool'
+    })
+    if (!('data' in result) || result.errors?.length || !result.data?.saveRisk) throw new Error('Risk save failed')
+    setRisk(result.data.saveRisk)
     refresh(v => v + 1)
   }
   
@@ -276,12 +280,13 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [data, notify])
   
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
-  const status = robinhood
+  const status = isRobinhood
     ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
-    : publicPools?.chain !== chain.id ? 'Connecting' : publicPools.failed ? 'Feed unavailable' : 'Market data'
-  const position = robinhood && data?.mode === 'live' && data?.position && (data.position.pool ? data.position.pool === pool?.pool : data.position.name === pool?.name)
+    : data ? (delayed ? 'Stale snapshot' : data.stage ?? 'Worker')
+      : publicPools?.chain !== chain.id ? 'Connecting' : publicPools.failed ? 'Feed unavailable' : 'Market data'
+  const position = data?.mode === 'live' && data?.position && (data.position.pool ? data.position.pool === pool?.pool : data.position.name === pool?.name)
     ? data.position : null
-  const pending = robinhood && data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
+  const pending = data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
 
   return <div className="desk-layout">
     <header className="top"><div className="shell top-inner"><Brand/>
@@ -302,29 +307,29 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       <Button onClick={() => void Promise.resolve(lockWallet.current?.()).finally(() => signOut?.()).catch(() => {})}>Sign out</Button>
     </div></div></header>
     <main className="desk-scroll"><div className="shell">
-      {robinhood && error && <p className="notice" role="status">{error}</p>}
-      {robinhood && data?.issue && <p className="notice" role="status">{data.issue}</p>}
+      {error && <p className="notice" role="status">{error}</p>}
+      {data?.issue && <p className="notice" role="status">{data.issue}</p>}
       <div className="terminal-grid">
         <div className="terminal-market">
           <PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
             selected={selectedPool} choose={setSelectedPool}
-            charts={robinhood ? data?.chartData : pool && currentDetails?.candles ? { [pool.pool]: currentDetails.candles } : undefined}
+            charts={isRobinhood ? data?.chartData : pool && currentDetails?.candles ? { [pool.pool]: currentDetails.candles } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>
-          <TradePanel pool={pool} pools={visiblePools} market={robinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
+          <TradePanel pool={pool} pools={visiblePools} market={isRobinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
             position={position} pending={pending} activity={activity}
-            mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'} wallet={robinhood ? data?.wallet : undefined}
+            mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>
         </div>
         <aside className="terminal-rail" aria-label="Execution and desk controls">
-          <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={robinhood ? data?.mode ?? 'unavailable' : 'unavailable'}
-            wallet={robinhood ? data?.wallet : undefined} notify={notify} chain={chain} measure={measure}/>
-          {robinhood && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
+          <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
+            wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
+          {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
         </aside>
       </div>
     </div></main>
     <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
-      status={status} telemetry={robinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+      status={status} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
     <WalletFloat theme={theme} registerLock={registerWalletLock}

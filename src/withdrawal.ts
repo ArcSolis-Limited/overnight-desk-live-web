@@ -35,7 +35,7 @@ export const withdrawalNetworks: readonly WithdrawalNetwork[] = [
   { value: 'base', label: 'Base', supported: false, explorer: 'https://basescan.org', explorerName: 'Basescan' },
   { value: 'bsc', label: 'BNB', supported: false, explorer: 'https://bscscan.com', explorerName: 'Bscscan' },
   { value: 'eth', label: 'Ethereum', supported: true, explorer: 'https://etherscan.io', explorerName: 'Etherscan' },
-  { value: 'elysium', label: 'Elysium', supported: false, explorer: 'https://elysium.kinetiq.xyz', explorerName: 'Kinetiq' },
+  { value: 'elysium', label: 'Elysium', supported: true, explorer: 'https://elyscan.live', explorerName: 'Elysium Scan' },
   { value: 'robinhood', label: 'Robinhood', supported: true, explorer: 'https://robinhoodchain.blockscout.com', explorerName: 'Blockscout' },
 ]
 
@@ -160,9 +160,10 @@ export function explorerFor(value: string): { url: string; name: string } {
   }
 }
 
-export function withdrawalEnum(value: WithdrawalChain): 'ROBINHOOD' | 'ETHEREUM' {
+export function withdrawalEnum(value: WithdrawalChain): 'ROBINHOOD' | 'ETHEREUM' | 'ELYSIUM' {
   if (value === 'robinhood') return 'ROBINHOOD'
   if (value === 'eth') return 'ETHEREUM'
+  if (value === 'elysium') return 'ELYSIUM'
   throw new Error('Withdrawals are not supported on this network yet.')
 }
 
