@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Button, ResizableCard, Input, Label, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui'
+import { CoinIcon } from './terminal-controls'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 
@@ -108,7 +109,13 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
   const unit = side === 'buy' ? chain.ticker : '% of position'
   const formValid = validAmount(amount, side) && (orderType === 'market' || Number(limit) > 0)
   return <ResizableCard resizeId="execution" className="panel execution" aria-label="Execution ticket">
-    <div className="panel-head"><h2>Execution</h2><span className="pill">{mode === 'live' ? 'Live worker' : mode === 'shadow' ? 'Awaiting live signer' : 'Market data only'}</span></div>
+    <div className="panel-head">
+      <div className="panel-title">
+        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
+        <h2>Execution</h2>
+      </div>
+      <span className="pill">{mode === 'live' ? 'Live worker' : mode === 'shadow' ? 'Awaiting live signer' : 'Market data only'}</span>
+    </div>
     <div className="execution-body">
       <dl className="position-strip">
         <div><dt>Invested</dt><dd>{position ? position.spent + ' ETH eq.' : '—'}</dd></div>
@@ -163,11 +170,12 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
   pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; chain: Chain; measure: Measure
   onSelectPool?: (pool: string) => void
 }) {
-  const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity' | 'pools'>('trades')
+  const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity' | 'pools'>('pools')
   const [filter, setFilter] = useState<'all' | 'buy' | 'sell' | 'mine'>('all')
   const multiplier = capMultiplier(pool)
   const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
     (filter === 'mine' && wallet && trade.maker?.toLowerCase() === wallet.toLowerCase()))
+  const positionPool = position ? pools?.find(item => item.pool === position.pool) : undefined
   return <ResizableCard resizeId="trades" className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
@@ -193,7 +201,10 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
       })}</TableBody>
     </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool\'s market trades.'}</p>)}
     {tab === 'positions' && (position ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
-      <TableBody><TableRow><TableHead scope="row">{position.name}</TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
+      <TableBody><TableRow><TableHead scope="row"><span className="position-cell">
+        <CoinIcon image={positionPool?.image} symbol={positionPool?.symbol} name={position.name} size="sm" />
+        {position.name}
+      </span></TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
       <p className="empty">No open position for {pool?.name ?? 'this pool'}.</p>)}
     {tab === 'orders' && (pending ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Submitted</TableHead><TableHead>Side</TableHead><TableHead>Type</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
       <TableBody><TableRow><TableCell>{time(new Date(pending.created).toISOString())}</TableCell><TableCell>{pending.side}</TableCell><TableCell>{pending.label}</TableCell>
@@ -206,48 +217,61 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
         {hash && <a href={explorer + '/tx/' + hash} target="_blank" rel="noreferrer">View transaction ↗</a>}
       </div></li>
     })}</ol> : <p className="empty">No worker events recorded yet.</p>)}
-    {tab === 'pools' && onSelectPool && <PoolsFeed pools={pools ?? []} selected={pool?.pool} onSelect={onSelectPool}/>}
+    {tab === 'pools' && onSelectPool && <PoolsTable pools={pools ?? []} selected={pool?.pool} onSelect={onSelectPool} chain={chain}/>}
     {tab === 'pools' && !onSelectPool && <p className="empty">Pool selection not available.</p>}
   </ResizableCard>
 }
 
-function PoolsFeed({ pools, selected, onSelect }: {
+function PoolsTable({ pools, selected, onSelect, chain }: {
   pools: Pool[]
   selected?: string
   onSelect: (pool: string) => void
+  chain: Chain
 }) {
-  const short = (addr: string) => addr.slice(0, 6) + '…' + addr.slice(-4)
-  return <div className="pools-feed">
+  return <div className="pools-table-wrap">
     <div className="pools-header">
       <span className="pools-count">{pools.length} pools discovered</span>
     </div>
     {pools.length > 0 ? (
-      <ul className="pools-list">{pools.map(pool => {
-        const isSelected = pool.pool === selected
-        const age = pool.createdAt ? Math.floor((Date.now() - Date.parse(pool.createdAt)) / 60000) : null
-        const feeBps = pool.feeBps ?? (pool.name?.match(/(\d+(?:\.\d+)?)\s*%$/)?.[1] ? Math.round(parseFloat(RegExp.$1) * 100) : undefined)
-        return <li key={pool.pool}
-          className={'pool-item' + (isSelected ? ' selected' : '')}
-          onClick={() => onSelect(pool.pool)}
-          role="button" tabIndex={0}
-          onKeyDown={e => e.key === 'Enter' && onSelect(pool.pool)}>
-          <div className="pool-row">
-            <div className="pool-token">
-              <span className="pool-symbol">{pool.symbol || pool.name?.split('/')[0]?.trim() || '?'}</span>
-              <span className="pool-addr">{short(pool.pool)}</span>
-            </div>
-            <div className="pool-stats">
-              <span className="pool-price">{pool.price != null ? '$' + pool.price.toFixed(pool.price < 0.01 ? 8 : pool.price < 1 ? 6 : 4) : '—'}</span>
-              <span className="pool-liq">{pool.liquidity != null ? '$' + (pool.liquidity/1000).toFixed(1) + 'K' : '—'}</span>
-            </div>
-          </div>
-          <div className="pool-tags">
-            {feeBps != null && <span className="pool-tag">{feeBps >= 100 ? feeBps/100 + '%' : feeBps + 'bps'}</span>}
-            {age != null && age < 60 && <span className="pool-tag age">{age}m old</span>}
-            {isSelected && <span className="pool-tag active">selected</span>}
-          </div>
-        </li>
-      })}</ul>
+      <div className="table-container pools-table">
+        <Table aria-label="Discovered pools">
+          <TableHeader><TableRow>
+            <TableHead>Pool</TableHead>
+            <TableHead>Price</TableHead>
+            <TableHead>Liquidity</TableHead>
+            <TableHead>Status</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{pools.map(pool => {
+            const isSelected = pool.pool === selected
+            const fee = pool.feeBps ?? deriveFeeFromName(pool.name)
+            const status = pool.stage || (fee != null ? formatFeeBps(fee) : 'Discovered')
+            return <TableRow key={pool.pool} className={isSelected ? 'selected' : ''}>
+              <TableCell>
+                <div className="pool-cell">
+                  <CoinIcon image={pool.image} symbol={pool.symbol} name={pool.name} size="sm" />
+                  <span className="pool-token">
+                    <span className="pool-symbol">{pool.symbol || pool.name.split('/')[0]?.trim() || '?'}</span>
+                    <a className="pool-addr" href={chain.explorer + '/address/' + pool.pool} target="_blank" rel="noopener noreferrer" title={pool.pool}>
+                      {short(pool.pool)}
+                    </a>
+                  </span>
+                </div>
+              </TableCell>
+              <TableCell>{price.format(pool.price)}</TableCell>
+              <TableCell>{compactUSD.format(pool.liquidity)}</TableCell>
+              <TableCell>
+                <div className="pools-status">
+                  <span>{status}</span>
+                  {fee != null && <span className="pools-fee">{formatFeeBps(fee)}</span>}
+                  <Button type="button" className="pools-use" aria-pressed={isSelected} onClick={() => onSelect(pool.pool)}>
+                    {isSelected ? 'Selected' : 'Use'}
+                  </Button>
+                </div>
+              </TableCell>
+            </TableRow>
+          })}</TableBody>
+        </Table>
+      </div>
     ) : <p className="pools-empty">Scanning for pools…</p>}
   </div>
 }

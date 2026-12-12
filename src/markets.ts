@@ -2,16 +2,35 @@ import { isAddress } from 'viem'
 import type { Candle } from './desk-tools'
 import type { Pool, Trade } from './workspace'
 
+const chainCoinImages = {
+  // CoinMarketCap chain icons (128×128): Arc 40977, Base 27716, BNB 1839,
+  // Ethereum 1027, HyperEVM 32196, Robinhood Chain 40670.
+  ethereum: 'https://s2.coinmarketcap.com/static/img/coins/128x128/1027.png',
+  usdc: 'https://s2.coinmarketcap.com/static/img/coins/128x128/40977.png',
+  bnb: 'https://s2.coinmarketcap.com/static/img/coins/128x128/1839.png',
+  hype: 'https://s2.coinmarketcap.com/static/img/coins/128x128/32196.png',
+  base: 'https://s2.coinmarketcap.com/static/img/coins/128x128/27716.png',
+  robinhood: 'https://s2.coinmarketcap.com/static/img/coins/128x128/40670.png',
+} as const
+
 export const chains = [
-  { id: 'arc', label: 'Arc', ticker: 'USDC', explorer: 'https://explorer.arc.io' },
-  { id: 'base', label: 'Base', ticker: 'ETH', explorer: 'https://basescan.org' },
-  { id: 'bsc', label: 'BNB', ticker: 'BNB', explorer: 'https://bscscan.com' },
-  { id: 'eth', label: 'Ethereum', ticker: 'ETH', explorer: 'https://etherscan.io' },
-  { id: 'elysium', label: 'Elysium', ticker: 'HYPE', explorer: 'https://elysium.kinetiq.xyz' },
-  { id: 'robinhood', label: 'Robinhood', ticker: 'ETH', explorer: 'https://robinhoodchain.blockscout.com' },
+  { id: 'arc', label: 'Arc', ticker: 'USDC', explorer: 'https://explorer.arc.io', image: chainCoinImages.usdc },
+  { id: 'base', label: 'Base', ticker: 'ETH', explorer: 'https://basescan.org', image: chainCoinImages.base },
+  { id: 'bsc', label: 'BNB', ticker: 'BNB', explorer: 'https://bscscan.com', image: chainCoinImages.bnb },
+  { id: 'eth', label: 'Ethereum', ticker: 'ETH', explorer: 'https://etherscan.io', image: chainCoinImages.ethereum },
+  { id: 'elysium', label: 'Elysium', ticker: 'HYPE', explorer: 'https://elysium.kinetiq.xyz', image: chainCoinImages.hype },
+  { id: 'robinhood', label: 'Robinhood', ticker: 'ETH', explorer: 'https://robinhoodchain.blockscout.com', image: chainCoinImages.robinhood },
 ] as const
 export type Chain = (typeof chains)[number]
 export type Measure = 'cap' | 'price'
+
+export function chainImage(id: string) {
+  return chains.find(item => item.id === id)?.image
+}
+
+export function chainTicker(id: string) {
+  return chains.find(item => item.id === id)?.ticker ?? id.toUpperCase()
+}
 
 export const positive = (value: unknown) => {
   const n = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN
@@ -62,13 +81,36 @@ export async function fetchRobinhoodPositionToken(pool: string, signal: AbortSig
   return isAddress(address, { strict: false }) && price ? { address, price } : null
 }
 
+const dexImageCache = new Map<string, string>()
+
+async function fetchDexImage(chainId: string, pool: string, signal: AbortSignal) {
+  const key = chainId + ':' + pool
+  const cached = dexImageCache.get(key)
+  if (cached) return cached
+  try {
+    const response = await fetch('https://api.dexscreener.com/latest/dex/pairs/'
+      + encodeURIComponent(chainId) + '/' + encodeURIComponent(pool), {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+      headers: { Accept: 'application/json', 'User-Agent': 'overnight-desk/1.0' },
+    })
+    if (!response.ok) return undefined
+    const body = await response.json() as { pair?: { info?: { imageUrl?: string } } }
+    const image = body?.pair?.info?.imageUrl
+    if (typeof image === 'string' && image) {
+      dexImageCache.set(key, image)
+      return image
+    }
+  } catch { /* DexScreener is only a fallback; GeckoTerminal remains primary. */ }
+  return undefined
+}
+
 export async function fetchPools(chain: Chain, signal: AbortSignal, address?: string): Promise<Pool[]> {
   const path = address ? 'pools/' + encodeURIComponent(address) : 'trending_pools'
   const body = await readMarket(chain.id + '/' + path + '?include=base_token', signal)
   const includes = new Map<string, Record<string, unknown>>(
     (Array.isArray(body.included) ? body.included : []).map((entry: { id: string; attributes: Record<string, unknown> }) => [entry.id, entry.attributes])
   )
-  return (Array.isArray(body.data) ? body.data : [body.data]).slice(0, 12).flatMap((row: PoolResponse | null) => {
+  const rows: Pool[] = (Array.isArray(body.data) ? body.data : [body.data]).slice(0, 12).flatMap((row: PoolResponse | null) => {
     const a = row?.attributes
     const token = includes.get(row?.relationships?.base_token?.data?.id ?? '')
     const price = positive(a?.base_token_price_usd)
@@ -78,6 +120,9 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
       symbol: typeof token?.symbol === 'string' ? token.symbol.slice(0, 16) : undefined,
       image: imageURL(token?.image_url), buys: a.transactions?.m5?.buys, sells: a.transactions?.m5?.sells }]
   })
+  return Promise.all(rows.map(async pool => pool.image
+    ? pool
+    : { ...pool, image: await fetchDexImage(chain.id, pool.pool, signal) }))
 }
 
 export async function fetchPoolDetails(chain: Chain, pool: string, signal: AbortSignal) {

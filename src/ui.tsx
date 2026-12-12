@@ -1,5 +1,5 @@
 // React adapters for the shadcn/ui slots used by the paper desk.
-import { forwardRef, useRef, useState, type ComponentPropsWithoutRef, type ElementRef, type ElementType } from 'react'
+import { forwardRef, useId, useRef, useState, type ComponentPropsWithoutRef, type ElementRef, type ElementType, type ReactNode } from 'react'
 
 function slot<T extends 'button' | 'section' | 'div' | 'h2' | 'p' | 'label' | 'input' | 'table' | 'thead' | 'tbody' | 'tr' | 'th' | 'td'>(tag: T, name: string) {
   return forwardRef<ElementRef<T>, ComponentPropsWithoutRef<T>>(({ className, ...props }, ref) => {
@@ -58,6 +58,44 @@ export const CardContent = slot('div', 'card-content')
 export const Field = slot('div', 'field')
 export const Label = slot('label', 'label')
 export const Input = slot('input', 'input')
+
+type NativeSelectProps = Omit<ComponentPropsWithoutRef<'select'>, 'children'> & {
+  label?: string
+  description?: string
+  error?: string
+  hint?: string
+  icon?: ReactNode
+  children: ReactNode
+}
+
+export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
+  { label, description, error, hint, icon, id: idProp, className, children, ...props }, ref
+) {
+  const generatedId = useId()
+  const id = idProp ?? generatedId
+  const describedBy = [
+    description ? `${id}-description` : '',
+    error ? `${id}-error` : '',
+    hint ? `${id}-hint` : '',
+  ].filter(Boolean).join(' ') || undefined
+  return (
+    <div className="native-select-field">
+      {(label || icon) && <div className="native-select-label-row">
+        {icon && <span className="native-select-icon">{icon}</span>}
+        {label && <label className="native-select-label" htmlFor={id}>{label}</label>}
+      </div>}
+      {description && <p className="native-select-description" id={`${id}-description`}>{description}</p>}
+      <select ref={ref} id={id} className={'native-select ' + (className ?? '')}
+        aria-invalid={error ? true : undefined} aria-describedby={describedBy} {...props}>
+        {children}
+      </select>
+      {error
+        ? <p className="native-select-error" id={`${id}-error`} role="alert">{error}</p>
+        : hint ? <p className="native-select-hint" id={`${id}-hint`}>{hint}</p> : null}
+    </div>
+  )
+})
+
 export const Table = slot('table', 'table')
 export const TableHeader = slot('thead', 'table-header')
 export const TableBody = slot('tbody', 'table-body')
@@ -65,6 +103,65 @@ export const TableRow = slot('tr', 'table-row')
 export const TableHead = slot('th', 'table-head')
 export const TableCell = slot('td', 'table-cell')
 export const Toast = slot('div', 'desk-toast')
+
+type ProgressTone = 'default' | 'success' | 'warning' | 'danger'
+
+export function Progress({ value, max = 100, label, valueLabel, tone = 'default', className, ...props }:
+  Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
+    value: number | null
+    max?: number
+    label: string
+    valueLabel?: string
+    tone?: ProgressTone
+  }) {
+  const safe = value === null || Number.isNaN(value) ? null : Math.min(max, Math.max(0, value))
+  const state = safe === null ? 'indeterminate' : safe >= max ? 'complete' : safe === 0 && tone === 'danger' ? 'failed' : 'active'
+  const text = valueLabel ?? (safe === null ? 'Indeterminate' : `${Math.round(safe)}% complete`)
+  return <div className={'progress ' + (className ?? '')}
+    role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max}
+    aria-valuenow={safe ?? undefined} aria-valuetext={text}
+    aria-busy={safe === null || undefined} data-tone={tone} data-state={state} {...props}>
+    <span className="progress-track" aria-hidden="true">
+      <span className="progress-fill" style={{ width: `${safe === null ? 35 : (safe / max) * 100}%` }} />
+    </span>
+    <span className="progress-value" aria-hidden="true">{safe === null ? '—' : `${Math.round(safe)}%`}</span>
+  </div>
+}
+
+export type TraceState = 'done' | 'current' | 'pending' | 'error'
+
+export type TraceStep = {
+  label: string
+  state: TraceState
+  time?: string
+  dateTime?: string
+  description?: string
+}
+
+const traceMarker: Record<TraceState, string> = { done: '✓', current: '●', pending: '○', error: '!' }
+
+const traceText: Record<TraceState, string> = { done: 'Completed', current: 'In progress', pending: 'Pending', error: 'Failed' }
+
+export function Trace({ steps, label, className, ...props }:
+  Omit<ComponentPropsWithoutRef<'ol'>, 'children'> & { steps: TraceStep[]; label: string }) {
+  return <ol className={'trace ' + (className ?? '')} aria-label={label} {...props}>
+    {steps.map((step, index) => (
+      <li key={step.label + ':' + index}
+        className={'trace-step trace-' + step.state}
+        aria-current={step.state === 'current' ? 'step' : undefined}>
+        <span className="trace-marker" aria-hidden="true">{traceMarker[step.state]}</span>
+        <span className="sr-only">{traceText[step.state]}</span>
+        <span className="trace-body">
+          <span className="trace-head">
+            <span className="trace-label">{step.label}</span>
+            {step.time && <time className="trace-time" dateTime={step.dateTime}>{step.time}</time>}
+          </span>
+          {step.description && <span className="trace-description">{step.description}</span>}
+        </span>
+      </li>
+    ))}
+  </ol>
+}
 
 const themes = [['light', '☀'], ['dark', '☾'], ['system', '◫']] as const
 export type ThemePreference = (typeof themes)[number][0]

@@ -4,10 +4,11 @@ import { Button, ResizableCard, Input, Label } from './ui'
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
 import { compactUSD, price, type Pool, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
-import { WalletPanel, type WithdrawalStatus } from './wallet-panel'
+import { WalletPanel } from './wallet-panel'
+import type { Withdrawal, WithdrawalDraft } from './withdrawal'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
-export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string }
+export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string; maxWithdrawalEth?: string }
 export type Candle = [number, number, number, number, number, number]
 export type ChartData = Record<string, { candles: Candle[]; checkedAt: string }>
 type Plot = { render: (options: object) => void; dispose: () => void }
@@ -67,21 +68,28 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
 
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletFloat({ wallet, balance, theme, registerLock, open, minimize, withdrawal, saveWithdrawal, notify }: {
-  wallet?: string; balance?: string; theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
+export function WalletFloat({ theme, registerLock, open, minimize, saveWithdrawal, readWithdrawal, notify, maxWithdrawal }: {
+  theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
   open: boolean; minimize: () => void
-  withdrawal: WithdrawalStatus | null
-  saveWithdrawal: (amount: number, to: string) => Promise<void>
-  notify?: (text: string) => void
+  saveWithdrawal: (draft: WithdrawalDraft) => Promise<Withdrawal>
+  readWithdrawal: (id: string) => Promise<Withdrawal | null>
+  notify?: (text: string) => void; maxWithdrawal?: string
 }) {
   return <ResizableCard resizeId="wallets" resizeFrom="top" className="panel desk-tool wallet-float"
     id="wallet" hidden={!open} aria-labelledby="wallet-heading">
     <div className="panel-head wallet-heading">
-      <h2 id="wallet-heading">Wallet</h2>
+      <div className="panel-title">
+        <span className="wallet-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a2 2 0 0 1 2 2v2m0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6m19 6h-5a2 2 0 1 0 0 4h5v-4Z"/>
+          </svg>
+        </span>
+        <h2 id="wallet-heading">Wallet</h2>
+      </div>
       <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallet" title="Minimize wallet">−</Button>
     </div>
     <div className="tool-body">
-      <WalletPanel wallet={wallet} balance={balance} withdrawal={withdrawal} saveWithdrawal={saveWithdrawal} notify={notify}/>
+      <WalletPanel saveWithdrawal={saveWithdrawal} readWithdrawal={readWithdrawal} notify={notify} maxWithdrawal={maxWithdrawal} />
     </div>
   </ResizableCard>
 }
@@ -182,14 +190,17 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     </div>
     <PoolInfoPanel pool={pool} stage={pool?.stage}/>
     <div className="chart-toolbar">
-      <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
+      <div className="chart-pool-picker">
+        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
+        <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
         {pools.length ? pools.map(item => {
           const ageInfo = formatPoolAge(item.createdAt)
           return <option key={item.pool} value={item.pool}>
             {item.name} {!ageInfo.isReady ? `(${ageInfo.text})` : ''}
           </option>
         }) : <option value="">No pools</option>}
-      </select>
+        </select>
+      </div>
       <div role="group" aria-label="Candle interval">
         {[5, 15, 30, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
           {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
