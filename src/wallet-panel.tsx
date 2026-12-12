@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Button, Input, Label, NativeSelect } from './ui'
+import { CoinIcon } from './terminal-controls'
+import { chainImage, chainTicker } from './markets'
 import {
   amountError,
   chainLabel,
@@ -85,6 +87,7 @@ function WithdrawalCard({ withdrawal, emphasis }: { withdrawal: Withdrawal; emph
   return (
     <article className={emphasis ? 'withdrawal-card withdrawal-card--' + emphasis : 'withdrawal-card'}>
       <header className="withdrawal-card-head">
+        <CoinIcon image={chainImage(withdrawal.chain)} symbol={chainTicker(withdrawal.chain)} name={chainLabel(withdrawal.chain)} size="xs" />
         <span className={statusClass(withdrawal.status)}>{statusLabel(withdrawal.status)}</span>
         <span className="withdrawal-chain">{chainLabel(withdrawal.chain)}</span>
         <span className="withdrawal-amount">{formatAmount(withdrawal)}</span>
@@ -275,6 +278,7 @@ export function WalletPanel({
           <p className="tool-note">The desk withdrawal authority signs this transaction. No wallet signature is required.</p>
           <NativeSelect
             label="Withdrawal network"
+            icon={<CoinIcon image={chainImage(chain)} symbol={chainTicker(chain)} name={chainLabel(chain)} size="sm" />}
             description="Choose the network for this withdrawal. The desk wallet and available balance are shown for the selected network."
             value={chain}
             disabled={submitting}

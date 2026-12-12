@@ -6,11 +6,15 @@ export function ChainMenubar({ chain, onChange }: { chain: Chain; onChange: (cha
   return <Menubar.Root className="chain-menubar" data-slot="menubar" aria-label="Market network">
     {chains.map(item => <Menubar.Menu key={item.id}>
       <Menubar.Trigger data-slot="menubar-trigger" data-current={chain.id === item.id} onPointerDown={event => { if (event.button === 0) onChange(item) }}
-        aria-label={item.label + (chain.id === item.id ? ', selected' : '')}>{item.label}</Menubar.Trigger>
+        aria-label={item.label + (chain.id === item.id ? ', selected' : '')}>
+          <CoinIcon image={item.image} symbol={item.ticker} name={item.label} size="sm" />
+          <span>{item.label}</span>
+        </Menubar.Trigger>
       <Menubar.Portal>
         <Menubar.Content className="chain-menu" data-slot="menubar-content" align="center" sideOffset={7}>
           <Menubar.Item className="chain-menu-item" data-slot="menubar-item" onSelect={() => onChange(item)}>
-            View {item.label} markets
+            <CoinIcon image={item.image} symbol={item.ticker} name={item.label} size="sm" />
+            <span>View {item.label} markets</span>
           </Menubar.Item>
         </Menubar.Content>
       </Menubar.Portal>
@@ -29,10 +33,13 @@ export function AlertBell({ enabled, toggle }: { enabled: boolean; toggle: () =>
   </Button>
 }
 
-export function CoinIcon({ image, symbol, name }: { image?: string; symbol?: string; name: string }) {
-  return <span className="coin-icon" aria-hidden="true">
-    {(symbol || name).slice(0, 2).toUpperCase()}
-    {image && <img src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
+export function CoinIcon({ image, symbol, name, size }: {
+  image?: string; symbol?: string; name: string; size?: 'sm' | 'xs'
+}) {
+  const label = (symbol || name || '?').slice(0, 2).toUpperCase()
+  return <span className={'coin-icon' + (size ? ' coin-icon--' + size : '')} aria-hidden="true">
+    {label}
+    {image && <img src={image} alt="" loading={size ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer"
       onError={event => { event.currentTarget.hidden = true }}/>}
   </span>
 }

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Button, ResizableCard, Input, Label, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui'
+import { CoinIcon } from './terminal-controls'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 
@@ -108,7 +109,13 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
   const unit = side === 'buy' ? chain.ticker : '% of position'
   const formValid = validAmount(amount, side) && (orderType === 'market' || Number(limit) > 0)
   return <ResizableCard resizeId="execution" className="panel execution" aria-label="Execution ticket">
-    <div className="panel-head"><h2>Execution</h2><span className="pill">{mode === 'live' ? 'Live worker' : mode === 'shadow' ? 'Awaiting live signer' : 'Market data only'}</span></div>
+    <div className="panel-head">
+      <div className="panel-title">
+        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
+        <h2>Execution</h2>
+      </div>
+      <span className="pill">{mode === 'live' ? 'Live worker' : mode === 'shadow' ? 'Awaiting live signer' : 'Market data only'}</span>
+    </div>
     <div className="execution-body">
       <dl className="position-strip">
         <div><dt>Invested</dt><dd>{position ? position.spent + ' ETH eq.' : '—'}</dd></div>
@@ -168,6 +175,7 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
   const multiplier = capMultiplier(pool)
   const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
     (filter === 'mine' && wallet && trade.maker?.toLowerCase() === wallet.toLowerCase()))
+  const positionPool = position ? pools?.find(item => item.pool === position.pool) : undefined
   return <ResizableCard resizeId="trades" className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
@@ -193,7 +201,10 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
       })}</TableBody>
     </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool\'s market trades.'}</p>)}
     {tab === 'positions' && (position ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
-      <TableBody><TableRow><TableHead scope="row">{position.name}</TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
+      <TableBody><TableRow><TableHead scope="row"><span className="position-cell">
+        <CoinIcon image={positionPool?.image} symbol={positionPool?.symbol} name={position.name} size="sm" />
+        {position.name}
+      </span></TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
       <p className="empty">No open position for {pool?.name ?? 'this pool'}.</p>)}
     {tab === 'orders' && (pending ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Submitted</TableHead><TableHead>Side</TableHead><TableHead>Type</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
       <TableBody><TableRow><TableCell>{time(new Date(pending.created).toISOString())}</TableCell><TableCell>{pending.side}</TableCell><TableCell>{pending.label}</TableCell>
@@ -237,10 +248,13 @@ function PoolsTable({ pools, selected, onSelect, chain }: {
             return <TableRow key={pool.pool} className={isSelected ? 'selected' : ''}>
               <TableCell>
                 <div className="pool-cell">
-                  <span className="pool-symbol">{pool.symbol || pool.name.split('/')[0]?.trim() || '?'}</span>
-                  <a className="pool-addr" href={chain.explorer + '/address/' + pool.pool} target="_blank" rel="noopener noreferrer" title={pool.pool}>
-                    {short(pool.pool)}
-                  </a>
+                  <CoinIcon image={pool.image} symbol={pool.symbol} name={pool.name} size="sm" />
+                  <span className="pool-token">
+                    <span className="pool-symbol">{pool.symbol || pool.name.split('/')[0]?.trim() || '?'}</span>
+                    <a className="pool-addr" href={chain.explorer + '/address/' + pool.pool} target="_blank" rel="noopener noreferrer" title={pool.pool}>
+                      {short(pool.pool)}
+                    </a>
+                  </span>
                 </div>
               </TableCell>
               <TableCell>{price.format(pool.price)}</TableCell>

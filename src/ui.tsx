@@ -64,11 +64,12 @@ type NativeSelectProps = Omit<ComponentPropsWithoutRef<'select'>, 'children'> & 
   description?: string
   error?: string
   hint?: string
+  icon?: ReactNode
   children: ReactNode
 }
 
 export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
-  { label, description, error, hint, id: idProp, className, children, ...props }, ref
+  { label, description, error, hint, icon, id: idProp, className, children, ...props }, ref
 ) {
   const generatedId = useId()
   const id = idProp ?? generatedId
@@ -79,7 +80,10 @@ export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(fun
   ].filter(Boolean).join(' ') || undefined
   return (
     <div className="native-select-field">
-      {label && <label className="native-select-label" htmlFor={id}>{label}</label>}
+      {(label || icon) && <div className="native-select-label-row">
+        {icon && <span className="native-select-icon">{icon}</span>}
+        {label && <label className="native-select-label" htmlFor={id}>{label}</label>}
+      </div>}
       {description && <p className="native-select-description" id={`${id}-description`}>{description}</p>}
       <select ref={ref} id={id} className={'native-select ' + (className ?? '')}
         aria-invalid={error ? true : undefined} aria-describedby={describedBy} {...props}>
