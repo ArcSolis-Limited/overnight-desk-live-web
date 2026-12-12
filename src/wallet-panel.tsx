@@ -228,18 +228,6 @@ export function WalletPanel({
     setFieldErrors(previous => ({ ...previous, destination: result.error ?? undefined }))
   }
 
-  async function pasteDestination() {
-    try {
-      const text = await navigator.clipboard.readText()
-      const result = normalizeDestination(text)
-      setDestination(result.address)
-      setFormError(result.error ?? '')
-      setFieldErrors(previous => ({ ...previous, destination: result.error ?? undefined }))
-    } catch {
-      setFormError('Couldn’t read the clipboard. Paste the address manually.')
-    }
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting) return
@@ -295,7 +283,7 @@ export function WalletPanel({
           >
             {withdrawalNetworks.map(option => (
               <option key={option.value} value={option.value} disabled={!option.supported}>
-                {option.label}{option.supported ? '' : ' — not supported yet'}
+                {option.label}
               </option>
             ))}
           </NativeSelect>
@@ -331,7 +319,6 @@ export function WalletPanel({
                   aria-describedby={fieldErrors.destination ? 'withdrawal-destination-error' : 'withdrawal-destination-help'} />
               </Label>
               <div className="withdrawal-field-row">
-                <Button type="button" onClick={pasteDestination} disabled={submitting}>Paste</Button>
                 <span className="form-notice" id="withdrawal-destination-help">EVM address for the selected chain.</span>
               </div>
               {fieldErrors.destination && (

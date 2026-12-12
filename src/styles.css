@@ -281,7 +281,7 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .balance-value small { font-size: .7em; color: var(--muted); font-weight: 500; }
 
 /* Withdrawal flow */
-.wallet-panel { display: grid; gap: 18px; }
+.wallet-panel { display: grid; gap: 18px; font-size: .8rem; line-height: 1.4; }
 .withdrawal-form { min-width: 0; }
 .withdrawal-fields {
   display: grid;
@@ -306,11 +306,37 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   flex-wrap: wrap;
   min-height: 24px;
 }
+.withdrawal-field-row > button,
+.withdrawal-history .section-header > button,
+.withdrawal-error > button {
+  min-height: 28px;
+  padding: .35rem .6rem;
+  font-size: .78rem;
+}
+.withdrawal-form-actions > button {
+  min-height: 34px;
+  padding: .42rem .8rem;
+  font-size: .8rem;
+}
+.withdrawal-field input {
+  width: 100%;
+  min-height: 34px;
+  padding: .45rem .6rem;
+  background: var(--control);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: .8rem;
+  line-height: 1.3;
+}
+.withdrawal-field input::placeholder { color: var(--muted); opacity: 1; }
+.withdrawal-field input[aria-invalid="true"] { border-color: var(--sell); }
+.withdrawal-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .withdrawal-field-row .form-notice { flex: 1; margin: 0; }
 .native-select-field { display: grid; gap: 5px; min-width: 0; }
 .native-select-label { font-size: .75rem; color: var(--muted); }
 .native-select-description, .native-select-hint { margin: 0; font-size: .79rem; color: var(--muted); line-height: 1.4; }
-.native-select { width: 100%; min-height: 38px; padding: .5rem .65rem; font-size: .82rem; }
+.native-select { width: auto; max-width: 100%; justify-self: start; min-height: 32px; padding: .38rem 10px .38rem .6rem; font-size: .8rem; line-height: 1.2; }
 .native-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .native-select:disabled { opacity: .55; cursor: not-allowed; }
 .native-select-error { margin: 0; font-size: .79rem; color: var(--sell); line-height: 1.4; }
@@ -396,7 +422,7 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   border-color: var(--line);
 }
 .copy-button:hover:not(:disabled) { background: var(--hover); }
-.tx-link { margin-top: 7px; text-decoration: none; }
+.tx-link { margin-top: 7px; font-size: .78rem; text-decoration: none; }
 .tx-link:hover { text-decoration: underline; }
 .withdrawal-note {
   margin: 7px 0 0;
