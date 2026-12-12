@@ -104,6 +104,65 @@ export const TableHead = slot('th', 'table-head')
 export const TableCell = slot('td', 'table-cell')
 export const Toast = slot('div', 'desk-toast')
 
+type ProgressTone = 'default' | 'success' | 'warning' | 'danger'
+
+export function Progress({ value, max = 100, label, valueLabel, tone = 'default', className, ...props }:
+  Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
+    value: number | null
+    max?: number
+    label: string
+    valueLabel?: string
+    tone?: ProgressTone
+  }) {
+  const safe = value === null || Number.isNaN(value) ? null : Math.min(max, Math.max(0, value))
+  const state = safe === null ? 'indeterminate' : safe >= max ? 'complete' : safe === 0 && tone === 'danger' ? 'failed' : 'active'
+  const text = valueLabel ?? (safe === null ? 'Indeterminate' : `${Math.round(safe)}% complete`)
+  return <div className={'progress ' + (className ?? '')}
+    role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max}
+    aria-valuenow={safe ?? undefined} aria-valuetext={text}
+    aria-busy={safe === null || undefined} data-tone={tone} data-state={state} {...props}>
+    <span className="progress-track" aria-hidden="true">
+      <span className="progress-fill" style={{ width: `${safe === null ? 35 : (safe / max) * 100}%` }} />
+    </span>
+    <span className="progress-value" aria-hidden="true">{safe === null ? '—' : `${Math.round(safe)}%`}</span>
+  </div>
+}
+
+export type TraceState = 'done' | 'current' | 'pending' | 'error'
+
+export type TraceStep = {
+  label: string
+  state: TraceState
+  time?: string
+  dateTime?: string
+  description?: string
+}
+
+const traceMarker: Record<TraceState, string> = { done: '✓', current: '●', pending: '○', error: '!' }
+
+const traceText: Record<TraceState, string> = { done: 'Completed', current: 'In progress', pending: 'Pending', error: 'Failed' }
+
+export function Trace({ steps, label, className, ...props }:
+  Omit<ComponentPropsWithoutRef<'ol'>, 'children'> & { steps: TraceStep[]; label: string }) {
+  return <ol className={'trace ' + (className ?? '')} aria-label={label} {...props}>
+    {steps.map((step, index) => (
+      <li key={step.label + ':' + index}
+        className={'trace-step trace-' + step.state}
+        aria-current={step.state === 'current' ? 'step' : undefined}>
+        <span className="trace-marker" aria-hidden="true">{traceMarker[step.state]}</span>
+        <span className="sr-only">{traceText[step.state]}</span>
+        <span className="trace-body">
+          <span className="trace-head">
+            <span className="trace-label">{step.label}</span>
+            {step.time && <time className="trace-time" dateTime={step.dateTime}>{step.time}</time>}
+          </span>
+          {step.description && <span className="trace-description">{step.description}</span>}
+        </span>
+      </li>
+    ))}
+  </ol>
+}
+
 const themes = [['light', '☀'], ['dark', '☾'], ['system', '◫']] as const
 export type ThemePreference = (typeof themes)[number][0]
 

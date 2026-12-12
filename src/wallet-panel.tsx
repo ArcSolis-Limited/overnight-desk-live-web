@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Button, Input, Label, NativeSelect } from './ui'
+import { Button, Input, Label, NativeSelect, Progress, Trace, type TraceStep } from './ui'
 import { CoinIcon } from './terminal-controls'
 import { chainImage, chainTicker } from './markets'
 import {
   amountError,
   chainLabel,
   errorMessage,
+  formatTime,
+  isActive,
   normalizeDestination,
+  normalizeStatus,
+  statusClass,
+  statusLabel,
   withdrawalNetworks,
   type Withdrawal,
   type WithdrawalChain,
@@ -15,20 +20,121 @@ import {
 
 type Props = {
   saveWithdrawal: (draft: WithdrawalDraft) => Promise<Withdrawal>
+  readWithdrawal?: (id: string) => Promise<Withdrawal | null>
   notify?: (text: string) => void
   maxWithdrawal?: string
 }
 
 type FieldErrors = { amount?: string; destination?: string }
 
+function shortAddress(value: string): string {
+  return value.length <= 12 ? value : value.slice(0, 6) + '…' + value.slice(-4)
+}
+
+function shortHash(value: string): string {
+  return value.length <= 16 ? value : value.slice(0, 10) + '…' + value.slice(-6)
+}
+
+function withdrawalProgress(withdrawal: Withdrawal): { value: number | null; text: string; tone: 'default' | 'success' | 'warning' | 'danger' } {
+  switch (normalizeStatus(withdrawal.status)) {
+    case 'completed': return { value: 100, text: 'Complete', tone: 'success' }
+    case 'processing': return { value: 60, text: 'Processing', tone: 'warning' }
+    case 'pending': return { value: 25, text: 'Pending', tone: 'default' }
+    case 'failed': return { value: 0, text: 'Failed', tone: 'danger' }
+    default: return { value: null, text: 'Unknown', tone: 'default' }
+  }
+}
+
+function withdrawalTrace(withdrawal: Withdrawal): TraceStep[] {
+  const status = normalizeStatus(withdrawal.status)
+  const updatedAt = withdrawal.updatedAt ?? withdrawal.requestedAt
+  const updatedText = formatTime(updatedAt)
+  const detail = `${withdrawal.amount} ${chainLabel(withdrawal.chain)} to ${shortAddress(withdrawal.destination)}`
+  const failure = withdrawal.error ? ` ${withdrawal.error}` : ''
+  return [
+    {
+      label: 'Request accepted',
+      state: 'done',
+      time: formatTime(withdrawal.requestedAt),
+      dateTime: withdrawal.requestedAt,
+      description: detail,
+    },
+    {
+      label: 'Desk processing',
+      state: status === 'completed' ? 'done' : status === 'failed' ? 'error' : status === 'processing' ? 'done' : status === 'pending' ? 'current' : 'pending',
+      time: status === 'completed' ? updatedText : undefined,
+      dateTime: status === 'completed' ? updatedAt : undefined,
+      description: status === 'completed'
+        ? 'The desk has finished processing the withdrawal.'
+        : status === 'failed'
+          ? `The withdrawal could not be completed.${failure}`
+          : 'The desk authority is handling this withdrawal.',
+    },
+    {
+      label: 'Network submission',
+      state: status === 'completed' ? 'done' : status === 'processing' ? 'current' : 'pending',
+      time: status === 'completed' ? updatedText : undefined,
+      dateTime: status === 'completed' ? updatedAt : undefined,
+      description: status === 'completed'
+        ? `Submitted to ${chainLabel(withdrawal.chain)}.`
+        : status === 'processing'
+          ? `The transaction is being submitted to ${chainLabel(withdrawal.chain)}.`
+          : `Waiting for ${chainLabel(withdrawal.chain)} to receive the transaction.`,
+    },
+    {
+      label: 'Confirmation',
+      state: status === 'completed' ? 'done' : 'pending',
+      time: status === 'completed' ? updatedText : undefined,
+      dateTime: status === 'completed' ? updatedAt : undefined,
+      description: status === 'completed'
+        ? `Confirmed${withdrawal.txHash ? ': ' + shortHash(withdrawal.txHash) : ''}.`
+        : status === 'processing'
+          ? 'Waiting for on-chain confirmation.'
+          : status === 'pending'
+            ? 'Waiting for on-chain confirmation.'
+            : `No confirmation was received.${failure}`,
+    },
+  ]
+}
 
 
-
-
-
+function WithdrawalProgress({ withdrawal, statusError, onStartAnother }: {
+  withdrawal: Withdrawal
+  statusError: string
+  onStartAnother: () => void
+}) {
+  const progress = withdrawalProgress(withdrawal)
+  return <section className="withdrawal-progress" aria-labelledby="withdrawal-progress-heading">
+    <div className="withdrawal-progress-head">
+      <div>
+        <p className="withdrawal-progress-kicker">Withdrawal</p>
+        <h3 id="withdrawal-progress-heading">{withdrawal.amount} {chainTicker(withdrawal.chain)}</h3>
+        <p className="withdrawal-progress-destination">
+          <CoinIcon image={chainImage(withdrawal.chain)} symbol={chainTicker(withdrawal.chain)}
+            name={chainLabel(withdrawal.chain)} size="sm" />
+          <span>{chainLabel(withdrawal.chain)} · {shortAddress(withdrawal.destination)}</span>
+          <span className="sr-only">Full destination: {withdrawal.destination}.</span>
+        </p>
+      </div>
+      <span className={statusClass(withdrawal.status)}>{statusLabel(withdrawal.status)}</span>
+    </div>
+    <Progress value={progress.value} label="Withdrawal progress" valueLabel={progress.text} tone={progress.tone} />
+    <p className="withdrawal-progress-status" role="status">
+      {progress.text}{withdrawal.updatedAt ? ` · Updated ${formatTime(withdrawal.updatedAt)}` : ''}
+    </p>
+    {statusError && <p className="form-error" role="status">{statusError}</p>}
+    <Trace label="Withdrawal steps" steps={withdrawalTrace(withdrawal)} />
+    {(normalizeStatus(withdrawal.status) === 'completed' || normalizeStatus(withdrawal.status) === 'failed') && (
+      <div className="withdrawal-progress-actions">
+        <Button type="button" onClick={onStartAnother}>Start another withdrawal</Button>
+      </div>
+    )}
+  </section>
+}
 
 export function WalletPanel({
   saveWithdrawal,
+  readWithdrawal,
   notify,
   maxWithdrawal,
 }: Props) {
@@ -39,6 +145,10 @@ export function WalletPanel({
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [chainNote, setChainNote] = useState('')
+  const [active, setActive] = useState<Withdrawal | null>(null)
+  const [statusError, setStatusError] = useState('')
+  const [showForm, setShowForm] = useState(true)
+  const activeId = active?.id
   const amountRef = useRef<HTMLInputElement>(null)
   const destinationRef = useRef<HTMLInputElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
@@ -50,6 +160,33 @@ export function WalletPanel({
       formErrorRef.current?.focus()
     }
   }, [formError])
+
+  useEffect(() => {
+    if (!readWithdrawal || !activeId) return
+    const id = activeId
+    const reader = readWithdrawal
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    async function poll() {
+      try {
+        const latest = await reader(id)
+        if (cancelled) return
+        if (!latest) {
+          setStatusError('Withdrawal status is unavailable.')
+          return
+        }
+        setActive(previous => previous?.id === latest.id ? latest : previous)
+        setStatusError('')
+        if (isActive(latest.status)) timer = setTimeout(poll, 5000)
+      } catch {
+        if (cancelled) return
+        setStatusError("Couldn't refresh withdrawal status. Trying again.")
+        timer = setTimeout(poll, 10_000)
+      }
+    }
+    void poll()
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
+  }, [activeId, readWithdrawal])
 
   function changeChain(next: WithdrawalChain) {
     if (next === chain) return
@@ -103,14 +240,18 @@ export function WalletPanel({
     setSubmitting(true)
     focusErrorAfterSubmit.current = false
     try {
-      await saveWithdrawal({
+      const created = await saveWithdrawal({
         chain,
         amount: amount.trim(),
         destination: destinationValue.address,
       })
+      setActive(created)
+      setShowForm(false)
       setAmount('')
       setDestination('')
       setFieldErrors({})
+      setFormError('')
+      setStatusError('')
       notify?.('Withdrawal requested')
     } catch (error) {
       setFormError(errorMessage(error))
@@ -120,8 +261,19 @@ export function WalletPanel({
     }
   }
 
+  function startAnother() {
+    setActive(null)
+    setStatusError('')
+    setShowForm(true)
+    setAmount('')
+    setDestination('')
+    setFieldErrors({})
+    setFormError('')
+  }
+
   return (
     <div className="wallet-panel">
+      {showForm ? (
       <form className="withdrawal-form" onSubmit={submit} aria-busy={submitting}>
         <fieldset className="withdrawal-fields" disabled={submitting}>
           <legend className="sr-only">Withdrawal form</legend>
@@ -190,6 +342,9 @@ export function WalletPanel({
           </div>
         </fieldset>
       </form>
+      ) : active ? (
+        <WithdrawalProgress withdrawal={active} statusError={statusError} onStartAnother={startAnother} />
+      ) : null}
       <span className="sr-only" role="status">{chainNote}</span>
     </div>
   )

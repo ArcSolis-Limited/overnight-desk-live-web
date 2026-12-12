@@ -16,6 +16,7 @@ import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from '
 import { DeskFooter } from './desk-footer'
 import {
   withdrawalMutation,
+  withdrawalReadQuery,
   type Withdrawal,
   type WithdrawalDraft,
   withdrawalEnum,
@@ -230,6 +231,18 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     refresh(v => v + 1)
   }
   
+  const readWithdrawal = useCallback(async (id: string) => {
+    const result = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
+      query: withdrawalReadQuery,
+      variables: { id },
+      authMode: 'userPool',
+    })
+    if (result.errors?.length) {
+      throw new Error(result.errors[0]?.message ?? "Couldn't read withdrawal status.")
+    }
+    return result.data?.readWithdrawal ?? null
+  }, [])
+
   const saveWithdrawalDraft = useCallback(async (draft: WithdrawalDraft) => {
     const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
       query: withdrawalMutation,
@@ -316,7 +329,8 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
     <WalletFloat theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
-      saveWithdrawal={saveWithdrawalDraft} maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={notify}/>
+      saveWithdrawal={saveWithdrawalDraft} readWithdrawal={readWithdrawal}
+      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={notify}/>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}
     </div>

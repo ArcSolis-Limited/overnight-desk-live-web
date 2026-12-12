@@ -293,6 +293,38 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 /* Withdrawal flow */
 .wallet-panel { display: grid; gap: 18px; font-size: .8rem; line-height: 1.4; }
 .withdrawal-form { min-width: 0; }
+.withdrawal-progress { display: grid; gap: 12px; min-width: 0; }
+.withdrawal-progress-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.withdrawal-progress-kicker { margin: 0 0 2px; color: var(--muted); font-size: .7rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.withdrawal-progress-head h3 { margin: 0; font-size: 1rem; }
+.withdrawal-progress-destination { display: flex; align-items: center; gap: 5px; margin: 4px 0 0; color: var(--muted); font-size: .76rem; line-height: 1.4; overflow-wrap: anywhere; }
+.withdrawal-progress-destination .coin-icon { margin: 1px 0 0; }
+.withdrawal-progress-status { margin: 0; color: var(--muted); font-size: .78rem; }
+.progress { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 7px 10px; }
+.progress-track { grid-column: 1 / -1; height: 8px; overflow: hidden; border: 1px solid var(--line); border-radius: 999px; background: var(--control); }
+.progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 240ms ease, background-color 240ms ease; }
+.progress[data-tone='success'] .progress-fill { background: var(--buy); }
+.progress[data-tone='warning'] .progress-fill { background: var(--warn); }
+.progress[data-tone='danger'] .progress-fill { background: var(--sell); }
+.progress[data-state='indeterminate'] .progress-fill { width: 35%; opacity: .72; }
+.progress-value { color: var(--text); font-size: .76rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.trace { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.trace-step { position: relative; display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 0 0 12px; }
+.trace-step:last-child { padding-bottom: 0; }
+.trace-step::before { content: ""; position: absolute; top: 16px; bottom: 0; left: 8px; width: 1px; background: var(--line); }
+.trace-step:last-child::before { display: none; }
+.trace-marker { position: relative; z-index: 1; display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: .68rem; line-height: 1; }
+.trace-step.trace-done .trace-marker { color: var(--buy); border-color: var(--buy); background: var(--buy-bg); }
+.trace-step.trace-current .trace-marker { color: var(--accent); border-color: var(--accent); background: var(--selected); }
+.trace-step.trace-error .trace-marker { color: var(--sell); border-color: var(--sell); background: var(--sell-bg); }
+.trace-body { min-width: 0; }
+.trace-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.trace-label { font-size: .8rem; font-weight: 600; }
+.trace-time { flex: none; color: var(--muted); font-size: .7rem; font-variant-numeric: tabular-nums; }
+.trace-description { display: block; margin-top: 2px; color: var(--muted); font-size: .77rem; line-height: 1.4; overflow-wrap: anywhere; }
+.trace-step.trace-current .trace-label { color: var(--text); }
+.trace-step.trace-error .trace-label { color: var(--sell); }
+.withdrawal-progress-actions { display: flex; justify-content: flex-end; }
 .withdrawal-fields {
   display: grid;
   gap: 11px;
