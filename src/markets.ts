@@ -3,19 +3,23 @@ import type { Candle } from './desk-tools'
 import type { Pool, Trade } from './workspace'
 
 const chainCoinImages = {
-  ethereum: 'https://coin-images.coingecko.com/coins/images/279/large/ethereum.png?1696501628',
-  usdc: 'https://coin-images.coingecko.com/coins/images/6319/large/USDC.png?1769615602',
-  bnb: 'https://coin-images.coingecko.com/coins/images/825/large/bnb-icon2_2x.png?1696501970',
-  hype: 'https://coin-images.coingecko.com/coins/images/50882/large/hyperliquid.jpg?1729431300',
+  // CoinMarketCap chain icons (128×128): Arc 40977, Base 27716, BNB 1839,
+  // Ethereum 1027, HyperEVM 32196, Robinhood Chain 40670.
+  ethereum: 'https://s2.coinmarketcap.com/static/img/coins/128x128/1027.png',
+  usdc: 'https://s2.coinmarketcap.com/static/img/coins/128x128/40977.png',
+  bnb: 'https://s2.coinmarketcap.com/static/img/coins/128x128/1839.png',
+  hype: 'https://s2.coinmarketcap.com/static/img/coins/128x128/32196.png',
+  base: 'https://s2.coinmarketcap.com/static/img/coins/128x128/27716.png',
+  robinhood: 'https://s2.coinmarketcap.com/static/img/coins/128x128/40670.png',
 } as const
 
 export const chains = [
   { id: 'arc', label: 'Arc', ticker: 'USDC', explorer: 'https://explorer.arc.io', image: chainCoinImages.usdc },
-  { id: 'base', label: 'Base', ticker: 'ETH', explorer: 'https://basescan.org', image: chainCoinImages.ethereum },
+  { id: 'base', label: 'Base', ticker: 'ETH', explorer: 'https://basescan.org', image: chainCoinImages.base },
   { id: 'bsc', label: 'BNB', ticker: 'BNB', explorer: 'https://bscscan.com', image: chainCoinImages.bnb },
   { id: 'eth', label: 'Ethereum', ticker: 'ETH', explorer: 'https://etherscan.io', image: chainCoinImages.ethereum },
   { id: 'elysium', label: 'Elysium', ticker: 'HYPE', explorer: 'https://elysium.kinetiq.xyz', image: chainCoinImages.hype },
-  { id: 'robinhood', label: 'Robinhood', ticker: 'ETH', explorer: 'https://robinhoodchain.blockscout.com', image: chainCoinImages.ethereum },
+  { id: 'robinhood', label: 'Robinhood', ticker: 'ETH', explorer: 'https://robinhoodchain.blockscout.com', image: chainCoinImages.robinhood },
 ] as const
 export type Chain = (typeof chains)[number]
 export type Measure = 'cap' | 'price'

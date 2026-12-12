@@ -68,11 +68,9 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
 
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletFloat({ theme, registerLock, open, minimize, withdrawals, withdrawalsLoading, withdrawalsError, onReloadWithdrawals, saveWithdrawal, notify, maxWithdrawal }: {
+export function WalletFloat({ theme, registerLock, open, minimize, saveWithdrawal, notify, maxWithdrawal }: {
   theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
   open: boolean; minimize: () => void
-  withdrawals: Withdrawal[]; withdrawalsLoading: boolean; withdrawalsError: string
-  onReloadWithdrawals: () => void
   saveWithdrawal: (draft: WithdrawalDraft) => Promise<Withdrawal>
   notify?: (text: string) => void; maxWithdrawal?: string
 }) {
@@ -90,9 +88,7 @@ export function WalletFloat({ theme, registerLock, open, minimize, withdrawals, 
       <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallet" title="Minimize wallet">−</Button>
     </div>
     <div className="tool-body">
-      <WalletPanel withdrawals={withdrawals} withdrawalsLoading={withdrawalsLoading}
-        withdrawalsError={withdrawalsError} onReloadWithdrawals={onReloadWithdrawals}
-        saveWithdrawal={saveWithdrawal} notify={notify} maxWithdrawal={maxWithdrawal} />
+      <WalletPanel saveWithdrawal={saveWithdrawal} notify={notify} maxWithdrawal={maxWithdrawal} />
     </div>
   </ResizableCard>
 }

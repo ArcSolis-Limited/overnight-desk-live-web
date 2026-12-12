@@ -15,9 +15,6 @@ import { AlertBell, ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
 import {
-  errorMessage,
-  withdrawalListQuery,
-  withdrawalReadQuery,
   withdrawalMutation,
   type Withdrawal,
   type WithdrawalDraft,
@@ -130,9 +127,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [toastsEnabled])
   const [data, setData] = useState<Snapshot | null>(null)
   const [risk, setRisk] = useState<Risk | null>(null)
-  const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([])
-  const [withdrawalsLoading, setWithdrawalsLoading] = useState(true)
-  const [withdrawalsError, setWithdrawalsError] = useState('')
   const [selectedPool, setSelectedPool] = useState('')
   const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
   const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
@@ -236,26 +230,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     refresh(v => v + 1)
   }
   
-  const loadWithdrawals = useCallback(async (options?: { silent?: boolean }) => {
-    if (!options?.silent) setWithdrawalsLoading(true)
-    try {
-      const result = await graphqlRequest<{ listWithdrawals: Withdrawal[] }>({
-        query: withdrawalListQuery,
-        authMode: 'userPool',
-      })
-      if (result.errors?.length) {
-        throw new Error(result.errors[0]?.message ?? 'Couldn’t load withdrawals.')
-      }
-      const rows = result.data?.listWithdrawals
-      setWithdrawals(Array.isArray(rows) ? rows : [])
-      setWithdrawalsError('')
-    } catch (error) {
-      setWithdrawalsError(errorMessage(error))
-    } finally {
-      if (!options?.silent) setWithdrawalsLoading(false)
-    }
-  }, [])
-
   const saveWithdrawalDraft = useCallback(async (draft: WithdrawalDraft) => {
     const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
       query: withdrawalMutation,
@@ -274,17 +248,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     }
     const created = result.data?.requestWithdrawal
     if (!created) throw new Error('Withdrawal request failed.')
-    setWithdrawals(previous => [created, ...previous.filter(item => item.id !== created.id)])
-    setWithdrawalsError('')
-    try {
-      const readResult = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
-        query: withdrawalReadQuery,
-        variables: { id: created.id },
-        authMode: 'userPool',
-      })
-      const fresh = readResult.data?.readWithdrawal
-      if (fresh) setWithdrawals(previous => [fresh, ...previous.filter(item => item.id !== fresh.id)])
-    } catch { /* The mutation response is authoritative for the new request. */ }
     return created
   }, [])
 
@@ -299,17 +262,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     lastActivity.current = newest
   }, [data, notify])
   
-  useEffect(() => {
-    let stale = false
-    async function poll(silent: boolean) {
-      if (stale) return
-      await loadWithdrawals(silent ? { silent: true } : undefined)
-    }
-    void poll(false)
-    const timer = setInterval(() => { if (!stale) void poll(true) }, 30_000)
-    return () => { stale = true; clearInterval(timer) }
-  }, [loadWithdrawals, version])
-
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = robinhood
     ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
@@ -364,8 +316,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
     <WalletFloat theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
-      withdrawals={withdrawals} withdrawalsLoading={withdrawalsLoading}
-      withdrawalsError={withdrawalsError} onReloadWithdrawals={() => void loadWithdrawals({ silent: true })}
       saveWithdrawal={saveWithdrawalDraft} maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={notify}/>
     <div className="toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}
