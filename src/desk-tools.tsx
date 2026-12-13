@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, ResizableCard, Input, Label } from './ui'
+import { Button, ResizableCard, Input, Label, Switch } from './ui'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
-import { compactUSD, price, type Pool, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
+import { compactUSD, price, time, type Pool, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
 import { WalletPanel } from './wallet-panel'
 import type { Withdrawal, WithdrawalDraft } from './withdrawal'
 
@@ -63,6 +63,28 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
         <Button type="button" disabled={saving} onClick={() => void update({ ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</Button>
         <span role="status">{notice}</span></div>
     </form> : <p className="empty">Waiting for risk settings.</p>}
+  </ResizableCard>
+}
+
+export type WorkerControl = { enabled: boolean; running: boolean | null; updatedAt: string | null; message?: string | null }
+
+export function WorkerCard({ worker, busy, error, onToggle, available, chainLabel }: {
+  worker: WorkerControl | null; busy: boolean; error: string;
+  onToggle: (enabled: boolean) => Promise<void>; available: boolean; chainLabel: string
+}) {
+  const enabled = worker?.enabled ?? false
+  return <ResizableCard resizeId="worker" className="panel desk-tool worker-card" id="worker" minHeight={150}>
+    <div className="panel-head"><div><h2>{chainLabel} worker</h2><p>{available ? `Starts or stops the ${chainLabel} chain worker. Other chains keep their own worker state.` : 'This chain uses market data only; there is no live worker to control.'}</p></div>
+      <span className={'pill ' + (available && worker?.enabled ? 'good' : '')}>{!available ? 'No worker' : worker?.enabled ? 'Enabled' : 'Disabled'}</span></div>
+    <div className="tool-body">
+      <div className="worker-row">
+        <div><span className="worker-label">{!available ? 'No live worker' : busy ? 'Updating…' : enabled ? 'Enabled' : 'Disabled'}</span>
+          <span className="worker-detail">{!available ? 'No worker is running for this chain.' : worker?.message ?? (worker ? 'Desired worker state' : 'Checking…')}</span></div>
+        <Switch checked={enabled} disabled={busy || !worker || !available} onChange={() => void onToggle(!enabled)} label={`${chainLabel} worker enabled`}/>
+      </div>
+      {available && worker?.updatedAt && <p className="tool-note">Desired state updated {time(worker.updatedAt)}.</p>}
+      {error && <p className="tool-note worker-error" role="status">{error}</p>}
+    </div>
   </ResizableCard>
 }
 

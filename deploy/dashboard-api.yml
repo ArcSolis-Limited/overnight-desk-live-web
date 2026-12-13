@@ -6,10 +6,20 @@ Resources:
     Properties:
       UserPoolName: overnight-desk-live-operators
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true
+        AllowAdminCreateUserOnly: false
       UsernameAttributes: [email]
       UsernameConfiguration: { CaseSensitive: false }
       AutoVerifiedAttributes: [email]
+      Schema:
+        - Name: email_2fa_required
+          AttributeDataType: String
+          Mutable: true
+          Required: false
+      LambdaConfig:
+        PreSignUp: !GetAtt OtpAuthFunction.Arn
+        DefineAuthChallenge: !GetAtt OtpAuthFunction.Arn
+        CreateAuthChallenge: !GetAtt OtpAuthFunction.Arn
+        VerifyAuthChallengeResponse: !GetAtt OtpAuthFunction.Arn
       Policies:
         PasswordPolicy:
           MinimumLength: 12
@@ -22,6 +32,134 @@ Resources:
     Properties:
       GroupName: DeskOperators
       UserPoolId: !Ref OperatorPool
+  EmailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: arc-solis.com
+  OtpAuthRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: OtpAuthSesSend
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ses:SendEmail
+                Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/arc-solis.com
+  OtpAuthFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: overnight-desk-live-otp-auth
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !GetAtt OtpAuthRole.Arn
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          SES_FROM_EMAIL: no-reply@arc-solis.com
+      Code:
+        ZipFile: |
+          const crypto = require('crypto')
+          const { SESClient, SendEmailCommand } = require('@aws-sdk/client-ses')
+
+          const ses = new SESClient({})
+          const FROM_EMAIL = process.env.SES_FROM_EMAIL || 'no-reply@arc-solis.com'
+          const CONFIGURATION_SET = process.env.SES_CONFIGURATION_SET || ''
+
+          function otpEmail(code) {
+            const subject = 'Overnight Desk sign-in code'
+            const text = 'Your Overnight Desk sign-in code is ' + code + '. It is valid for 10 minutes. Do not share this code with anyone.'
+            const html = '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="margin:0 0 12px">Overnight Desk sign-in</h2><p>Your sign-in code is:</p><p style="font-size:30px;letter-spacing:6px;font-weight:bold;margin:16px 0">' + code + '</p><p>This code is valid for 10 minutes. If you did not try to sign in, you can ignore this email.</p></div>'
+            return { subject, text, html }
+          }
+
+          function define(event) {
+            const session = event.request.session || []
+            const last = session[session.length - 1]
+            if (event.request.userNotFound) {
+              event.response.issueTokens = false
+              event.response.failAuthentication = true
+              return event
+            }
+            if (last && last.challengeName === 'CUSTOM_CHALLENGE' && last.challengeResult === true) {
+              event.response.issueTokens = true
+              event.response.failAuthentication = false
+              return event
+            }
+            if (session.length === 0 || (last && last.challengeName === 'SRP_A' && last.challengeResult === true)) {
+              event.response.challengeName = 'PASSWORD_VERIFIER'
+              event.response.issueTokens = false
+              event.response.failAuthentication = false
+              return event
+            }
+            if (last && last.challengeName === 'PASSWORD_VERIFIER' && last.challengeResult === true) {
+              if (event.request.userAttributes && event.request.userAttributes['custom:email_2fa_required'] === 'true') {
+                event.response.issueTokens = false
+                event.response.challengeName = 'CUSTOM_CHALLENGE'
+              } else {
+                event.response.issueTokens = true
+              }
+              event.response.failAuthentication = false
+              return event
+            }
+            event.response.issueTokens = false
+            event.response.failAuthentication = true
+            return event
+          }
+
+          async function create(event) {
+            const email = event.request.userAttributes && event.request.userAttributes.email
+            if (!email) throw new Error('User does not have an email address')
+            const code = String(crypto.randomInt(100000, 1000000))
+            const { subject, text, html } = otpEmail(code)
+            await ses.send(new SendEmailCommand({
+              From: FROM_EMAIL,
+              Destination: { ToAddresses: [email] },
+              ConfigurationSetName: CONFIGURATION_SET || undefined,
+              Content: { Simple: { Subject: { Data: subject, Charset: 'UTF-8' }, Body: { Text: { Data: text, Charset: 'UTF-8' }, Html: { Data: html, Charset: 'UTF-8' } } } }
+            }))
+            event.response.publicChallengeParameters = { challenge_message: 'Enter the 6-digit code sent to your email.' }
+            event.response.privateChallengeParameters = { challenge_answer: code }
+            return event
+          }
+
+          function verify(event) {
+            const expected = event.request.privateChallengeParameters && event.request.privateChallengeParameters.challenge_answer
+            const answer = (event.request.challengeAnswer || '').trim()
+            event.response.answerCorrect = Boolean(expected) && answer === expected
+            return event
+          }
+
+          function preSignUp(event) {
+            if (event.request.userAttributes) event.request.userAttributes['custom:email_2fa_required'] = 'true'
+            return event
+          }
+
+          exports.handler = async (event) => {
+            const source = event.triggerSource
+            if (source === 'DefineAuthChallenge') return define(event)
+            if (source === 'CreateAuthChallenge') return create(event)
+            if (source === 'VerifyAuthChallengeResponse') return verify(event)
+            if (source === 'PreSignUp' || source === 'PreSignUp_SignUp') return preSignUp(event)
+            throw new Error('Unsupported trigger: ' + source)
+          }
+  OtpAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt OtpAuthFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${OperatorPool}
   WebClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -52,6 +190,8 @@ Resources:
           getRisk(key: String!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
           listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! @aws_auth(cognito_groups: ["DeskOperators"])
           readWithdrawal(id: ID!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
+          elysiumWorker: WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
+          worker(chain: String!): WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
         }
         enum WithdrawalChain {
           ROBINHOOD
@@ -89,10 +229,18 @@ Resources:
           destination: String!
           requestedAt: String!
         }
+        type WorkerControl {
+          enabled: Boolean!
+          running: Boolean
+          updatedAt: String
+          message: String
+        }
         type Mutation {
           saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
           saveRisk(key: String!, settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
           requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
+          setElysiumWorker(enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
+          setWorker(chain: String!, enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
         }
         schema { query: Query mutation: Mutation }
   DeskReader:

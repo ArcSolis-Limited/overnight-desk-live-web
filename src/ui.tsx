@@ -172,3 +172,13 @@ export function ThemeSwitcher({ value, onChange }: { value: ThemePreference; onC
       aria-pressed={value === mode} onClick={() => onChange(mode)}>{icon}</Button>)}
   </div>
 }
+
+export function Switch({ checked, onChange, disabled, label, id }: {
+  checked: boolean; onChange: (next: boolean) => void; disabled?: boolean; label: string; id?: string
+}) {
+  return <button id={id} type="button" role="switch" aria-checked={checked} aria-label={label}
+    disabled={disabled} onClick={() => { if (!disabled) onChange(!checked) }}
+    className={'switch' + (checked ? ' switch-on' : '')}>
+    <span className="switch-track" aria-hidden="true"><span className="switch-thumb"/></span>
+  </button>
+}

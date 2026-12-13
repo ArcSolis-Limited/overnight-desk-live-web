@@ -2,11 +2,10 @@ import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'r
 import { createRoot } from 'react-dom/client'
 import { Amplify } from 'aws-amplify'
 import { generateClient } from 'aws-amplify/api'
-import { Authenticator } from '@aws-amplify/ui-react'
-import '@aws-amplify/ui-react/styles.css'
 import './styles.css'
 import { Button, ThemeSwitcher, Toast as ToastSurface, type ThemePreference } from './ui'
-import { PoolChart, RiskPanel, WalletFloat, type ChartData, type Limits, type Risk } from './desk-tools'
+import { AuthGate } from './auth'
+import { PoolChart, RiskPanel, WalletFloat, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
   type Activity, type Pending, type Pool, type Position, type TradeData } from './workspace'
@@ -67,7 +66,7 @@ async function graphqlRequest<T>(options: {
   return result as GraphQLResult<T>
 }
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
-const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } }'
+const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
@@ -128,6 +127,9 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [toastsEnabled])
   const [data, setData] = useState<Snapshot | null>(null)
   const [risk, setRisk] = useState<Risk | null>(null)
+  const [worker, setWorker] = useState<WorkerControl | null>(null)
+  const [workerError, setWorkerError] = useState('')
+  const [workerBusy, setWorkerBusy] = useState(false)
   const [selectedPool, setSelectedPool] = useState('')
   const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
   const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
@@ -166,13 +168,15 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await client!.graphql<{ getStatus: string | null; getRisk: Risk | null }>({
-          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey }, authMode: 'userPool'
+        const result = await client!.graphql<{ getStatus: string | null; getRisk: Risk | null; worker: WorkerControl | null }>({
+          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey, chainKey: workerKey }, authMode: 'userPool'
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
           setData(result.data?.getStatus ? JSON.parse(result.data.getStatus) : null)
           setRisk(result.data?.getRisk ?? null)
+          setWorker(result.data?.worker ?? null)
+          setWorkerError('')
           setError('')
         }
       } catch {
@@ -186,7 +190,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     }
     void poll()
     return () => { stale = true; clearTimeout(timer) }
-  }, [version])
+  }, [version, workerKey])
 
   useEffect(() => {
     if (isRobinhood) return
@@ -233,6 +237,25 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     if (!('data' in result) || result.errors?.length || !result.data?.saveRisk) throw new Error('Risk save failed')
     setRisk(result.data.saveRisk)
     refresh(v => v + 1)
+  }
+
+  async function setWorkerState(enabled: boolean) {
+    setWorkerBusy(true)
+    setWorkerError('')
+    try {
+      const result = await client!.graphql<{ setWorker: WorkerControl }>({
+        query: 'mutation SetWorker($chain: String!, $enabled: Boolean!) { setWorker(chain: $chain, enabled: $enabled) { enabled running updatedAt message } }',
+        variables: { chain: workerKey, enabled }, authMode: 'userPool'
+      })
+      if (!('data' in result) || result.errors?.length || !result.data?.setWorker) throw new Error(`Could not change ${chain.label} worker`)
+      setWorker(result.data.setWorker)
+      notify?.(enabled ? `${chain.label} worker enabled` : `${chain.label} worker stopped`)
+      refresh(v => v + 1)
+    } catch (error) {
+      setWorkerError(error instanceof Error ? error.message : `Could not change ${chain.label} worker`)
+    } finally {
+      setWorkerBusy(false)
+    }
   }
   
   const readWithdrawal = useCallback(async (id: string) => {
@@ -325,6 +348,8 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
             wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
           {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
+          <WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
+            available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/>
         </aside>
       </div>
     </div></main>
@@ -343,6 +368,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <Authenticator hideSignUp>{({ signOut }) => <Dashboard signOut={signOut}/>}</Authenticator> :
+  {configured ? <AuthGate>{(signOut) => <Dashboard signOut={signOut}/>}</AuthGate> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Amplify backend to load desk status.</p></main>}
 </StrictMode>)

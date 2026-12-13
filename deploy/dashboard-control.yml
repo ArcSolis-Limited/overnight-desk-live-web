@@ -1,0 +1,338 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Operator switch for the Overnight Desk Elysium worker (AppSync + SSM control)
+
+Parameters:
+  AppSyncApiId:
+    Type: String
+    Description: Existing overnight-desk-live-status AppSync API ID
+    Default: krbvoci43jgmfc2rabouuprhbe
+  WorkerInstanceId:
+    Type: String
+    Description: EC2 instance running the desk workers
+    Default: i-0946a58238b92ca4d
+  ElysiumService:
+    Type: String
+    Default: overnight-desk-live-elysium.service
+  ControlParameterName:
+    Type: String
+    Default: /overnight-desk-live/elysium-worker
+
+Resources:
+  ControlLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/overnight-desk-live-elysium-control
+      RetentionInDays: 30
+
+  ControlRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ElysiumWorkerControl
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${WorkerInstanceId}
+                  - !Sub arn:aws:ssm:${AWS::Region}::document/AWS-RunShellScript
+              - Effect: Allow
+                Action:
+                  - ssm:GetCommand
+                  - ssm:GetCommandInvocation
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:*
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:PutParameter
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ControlParameterName}
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/overnight-desk-live/worker/*
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/overnight-desk-live-elysium-control:*
+
+  ElysiumControlFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: overnight-desk-live-elysium-control
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !GetAtt ControlRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          WorkerInstanceId: !Ref WorkerInstanceId
+          ElysiumService: !Ref ElysiumService
+          ControlParameterName: !Ref ControlParameterName
+      Code:
+        ZipFile: |
+          const { SSMClient, SendCommandCommand, GetParameterCommand, PutParameterCommand } = require('@aws-sdk/client-ssm');
+
+          const ssm = new SSMClient({});
+          const INSTANCE_ID = process.env.WorkerInstanceId ?? '';
+          const ElysiumService = process.env.ElysiumService ?? 'overnight-desk-live-elysium.service';
+          const PARAMETER = process.env.ControlParameterName ?? '/overnight-desk-live/elysium-worker';
+          const SERVICES = {
+            ethereum: 'overnight-desk-live-ethereum.service',
+            robinhood: 'overnight-desk-live.service',
+            elysium: 'overnight-desk-live-elysium.service',
+          };
+          const PARAM_PREFIX = '/overnight-desk-live/worker/';
+          const STATE_DIR = '/var/lib/overnight-desk/worker';
+
+          const serviceForChain = (chain) => SERVICES[chain] ?? (chain === 'elysium' ? ElysiumService : null);
+          const parameterForChain = (chain) => `${PARAM_PREFIX}${chain}`;
+          const statePathForChain = (chain) => `${STATE_DIR}/${chain}.enabled`;
+
+          async function setService(chain, action) {
+            const service = serviceForChain(chain);
+            if (!service) throw new Error(`Unknown worker chain: ${chain}`);
+            const shellCommand = [
+              'set -euo pipefail',
+              `install -d -m 0755 ${STATE_DIR}`,
+              `printf '%s\\n' '${action === 'start' ? 'enabled' : 'disabled'}' > ${statePathForChain(chain)}`,
+              action === 'start' ? `systemctl enable --now ${service}` : `systemctl disable --now ${service}`,
+              'sleep 2',
+              `systemctl is-enabled ${service} 2>/dev/null || true`,
+              `systemctl is-active ${service} 2>/dev/null || true`,
+            ].join('\n');
+            const sent = await ssm.send(new SendCommandCommand({
+              InstanceIds: [INSTANCE_ID],
+              DocumentName: 'AWS-RunShellScript',
+              Comment: `Overnight Desk ${chain} worker control`,
+              WaitForSeconds: 20,
+              Parameters: { commands: [shellCommand] },
+            }));
+            const result = sent.Command;
+            const output = result?.StandardOutputContent ?? '';
+            const error = result?.StandardErrorContent ?? '';
+            return { status: result?.Status, output, error };
+          }
+
+          async function getWorker(chain) {
+            if (!serviceForChain(chain)) throw new Error(`Unknown worker chain: ${chain}`);
+            const result = await ssm.send(new GetParameterCommand({ Name: parameterForChain(chain), WithDecryption: false }));
+            const value = result.Parameter?.Value ?? 'disabled';
+            return {
+              enabled: value === 'enabled',
+              running: null,
+              updatedAt: new Date().toISOString(),
+              message: 'Desired worker state',
+            };
+          }
+
+          async function setWorker(chain, enabled) {
+            if (!serviceForChain(chain)) throw new Error(`Unknown worker chain: ${chain}`);
+            const result = await setService(chain, enabled ? 'start' : 'stop');
+            if (result.status !== 'Success' && result.status !== 'Pending') {
+              throw new Error(`${chain} worker control failed: ${result.error || result.output || result.status}`);
+            }
+            await ssm.send(new PutParameterCommand({
+              Name: parameterForChain(chain),
+              Value: enabled ? 'enabled' : 'disabled',
+              Type: 'String',
+              Overwrite: true,
+            }));
+            return {
+              enabled,
+              running: enabled,
+              updatedAt: new Date().toISOString(),
+              message: enabled ? `${chain} worker started` : `${chain} worker stopped`,
+            };
+          }
+
+          exports.handler = async (event) => {
+            const field = event.field;
+            const args = event.arguments ?? {};
+            if (field === 'elysiumWorker') {
+              return await getWorker('elysium');
+            }
+            if (field === 'setElysiumWorker') {
+              const enabled = args.enabled === true;
+              const result = await setWorker('elysium', enabled);
+              if (result.enabled !== enabled) {
+                throw new Error(`Elysium worker control failed: ${result.message}`);
+              }
+              return {
+                enabled,
+                running: enabled,
+                updatedAt: new Date().toISOString(),
+                message: enabled ? 'Elysium worker started' : 'Elysium worker stopped',
+              };
+            }
+            if (field === 'worker') {
+              const chain = args.chain;
+              if (!chain) throw new Error('Worker chain is required');
+              return await getWorker(chain);
+            }
+            if (field === 'setWorker') {
+              const chain = args.chain;
+              const enabled = args.enabled === true;
+              if (!chain) throw new Error('Worker chain is required');
+              return await setWorker(chain, enabled);
+            }
+            throw new Error(`Unknown control field: ${field}`);
+          };
+
+  ControlInvokerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: appsync.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/${AppSyncApiId}
+      Policies:
+        - PolicyName: InvokeElysiumControl
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt ElysiumControlFunction.Arn
+
+  ElysiumControlSource:
+    Type: AWS::AppSync::DataSource
+    Properties:
+      ApiId: !Ref AppSyncApiId
+      Name: ElysiumControl
+      Type: AWS_LAMBDA
+      ServiceRoleArn: !GetAtt ControlInvokerRole.Arn
+      LambdaConfig:
+        LambdaFunctionArn: !GetAtt ElysiumControlFunction.Arn
+
+  ElysiumWorkerQuery:
+    Type: AWS::AppSync::Resolver
+    DependsOn:
+      - ElysiumControlSource
+    Properties:
+      ApiId: !Ref AppSyncApiId
+      TypeName: Query
+      FieldName: elysiumWorker
+      DataSourceName: !GetAtt ElysiumControlSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'Invoke', payload: { field: ctx.info.fieldName, arguments: ctx.args } };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not read Elysium worker state');
+          return ctx.result;
+        }
+
+  SetElysiumWorkerMutation:
+    Type: AWS::AppSync::Resolver
+    DependsOn:
+      - ElysiumControlSource
+    Properties:
+      ApiId: !Ref AppSyncApiId
+      TypeName: Mutation
+      FieldName: setElysiumWorker
+      DataSourceName: !GetAtt ElysiumControlSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'Invoke', payload: { field: ctx.info.fieldName, arguments: ctx.args } };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not change Elysium worker state');
+          return ctx.result;
+        }
+
+  WorkerQuery:
+    Type: AWS::AppSync::Resolver
+    DependsOn:
+      - ElysiumControlSource
+    Properties:
+      ApiId: !Ref AppSyncApiId
+      TypeName: Query
+      FieldName: worker
+      DataSourceName: !GetAtt ElysiumControlSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'Invoke', payload: { field: ctx.info.fieldName, arguments: ctx.args } };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not read worker state');
+          return ctx.result;
+        }
+
+  SetWorkerMutation:
+    Type: AWS::AppSync::Resolver
+    DependsOn:
+      - ElysiumControlSource
+    Properties:
+      ApiId: !Ref AppSyncApiId
+      TypeName: Mutation
+      FieldName: setWorker
+      DataSourceName: !GetAtt ElysiumControlSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'Invoke', payload: { field: ctx.info.fieldName, arguments: ctx.args } };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not change worker state');
+          return ctx.result;
+        }
+
+  WorkerParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Ref ControlParameterName
+      Type: String
+      Value: disabled
+
+  EthereumWorkerParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /overnight-desk-live/worker/ethereum
+      Type: String
+      Value: enabled
+
+  RobinhoodWorkerParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /overnight-desk-live/worker/robinhood
+      Type: String
+      Value: enabled
+
+  ElysiumWorkerParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /overnight-desk-live/worker/elysium
+      Type: String
+      Value: disabled
+
+Outputs:
+  ElysiumControlFunction:
+    Value: !GetAtt ElysiumControlFunction.Arn
+  ControlParameter:
+    Value: !Ref ControlParameterName

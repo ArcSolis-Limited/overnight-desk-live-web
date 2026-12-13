@@ -110,6 +110,17 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .chain-menu-item[data-highlighted]{background:var(--selected);outline:none}
 .bell-toggle{display:grid;place-items:center;width:34px;height:34px;padding:0}
 .bell-toggle[aria-pressed=true]{color:var(--buy);border-color:var(--buy);background:transparent}
+.switch{position:relative;flex:none;width:44px;height:24px;padding:0;border:1px solid var(--line);border-radius:999px;background:var(--control);cursor:pointer;transition:background-color 150ms,border-color 150ms}
+.switch[disabled]{opacity:.55;cursor:not-allowed}
+.switch-track{position:absolute;inset:2px;border-radius:999px;background:transparent}
+.switch-thumb{position:absolute;top:50%;left:3px;width:16px;height:16px;border-radius:50%;background:var(--background);box-shadow:0 1px 2px #0004;transform:translateY(-50%);transition:transform 150ms}
+.switch-on{background:var(--buy);border-color:var(--buy)}
+.switch-on .switch-thumb{transform:translate(20px,-50%)}
+.worker-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.worker-label{display:block;font-weight:650;font-size:.84rem}
+.worker-detail{display:block;margin-top:2px;color:var(--muted);font-size:.77rem;line-height:1.35}
+.worker-card .tool-note{margin:8px 0 0}
+.worker-error{color:var(--warn)}
 .terminal-grid{padding-top:12px}
 .resizable-card{display:flex;flex-direction:column;min-width:0}
 .resizable-card-body{flex:1 1 auto;min-height:0;overflow:auto}
@@ -508,3 +519,30 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .pools-fee { font-size: .72rem; color: var(--muted); white-space: nowrap; }
 .pools-use { padding: 4px 8px; font-size: .72rem; border-radius: 6px; }
 .pools-empty { padding: 24px 12px; text-align: center; color: var(--muted); font-size: .85rem; }
+
+/* Sign in / sign up */
+.auth-page{min-height:100vh;display:flex;flex-direction:column;background:radial-gradient(1200px 600px at 50% -10%, #3a2b52 0, transparent 60%), var(--background)}
+.auth-top{max-width:1100px;width:100%;margin:0 auto;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.auth-body{flex:1;display:grid;place-items:center;padding:16px 22px 48px}
+.auth-card{width:min(440px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;box-shadow:0 24px 80px #0005}
+.auth-card h1{margin:0 0 6px;font-size:1.45rem;letter-spacing:-.02em}
+.auth-card>p:not(.auth-note):not(.auth-error){margin:0 0 18px;color:var(--muted);font-size:.88rem;line-height:1.5}
+.auth-field{display:grid;gap:6px;margin-bottom:12px}
+.auth-field label{font-size:.78rem;color:var(--muted)}
+.auth-field input{width:100%;min-height:42px;padding:.62rem .7rem;background:var(--control);border:1px solid var(--line);border-radius:8px;font-size:.92rem}
+.auth-field input::placeholder{color:var(--muted);opacity:1}
+.auth-field input[aria-invalid="true"]{border-color:var(--sell)}
+.auth-field input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.auth-password{position:relative}
+.auth-password input{padding-right:68px}
+.auth-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--muted);padding:.4rem .55rem;font-size:.74rem}
+.auth-toggle:hover:not(:disabled){background:transparent;color:var(--text)}
+.auth-submit{width:100%;min-height:42px;margin-top:6px;font-size:.9rem;font-weight:650}
+.auth-error{margin:0 0 12px}
+.auth-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted)}
+.auth-foot button{border:0;background:transparent;color:var(--accent);padding:0;font-size:.8rem}
+.auth-foot button:hover{background:transparent;text-decoration:underline}
+.auth-note{margin:14px 0 0;font-size:.76rem;color:var(--muted);line-height:1.45}
+.auth-code{text-align:center;letter-spacing:.45em;font-size:1.25rem;font-variant-numeric:tabular-nums}
+.auth-loading-text{color:var(--muted);font-size:.9rem;margin:0}
+@media (max-width:520px){.auth-card{padding:20px}.auth-top{padding:14px 16px}.auth-body{padding:12px 16px 36px}}
