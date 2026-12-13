@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Delete unverified Overnight Desk Cognito users after the verification window.
+
+Parameters:
+  UserPoolId:
+    Type: String
+    Description: Cognito user pool to clean.
+
+Resources:
+  CleanupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: UnconfirmedUserCleanup
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - cognito-idp:ListUsers
+                  - cognito-idp:AdminDeleteUser
+                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}
+
+  CleanupFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: overnight-desk-live-cleanup-unconfirmed
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !GetAtt CleanupRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref UserPoolId
+          VERIFICATION_MINUTES: '10'
+      Code:
+        ZipFile: |
+          const { CognitoIdentityProviderClient, ListUsersCommand, AdminDeleteUserCommand } = require('@aws-sdk/client-cognito-identity-provider')
+
+          const cognito = new CognitoIdentityProviderClient({})
+          const poolId = process.env.USER_POOL_ID
+          const ageMs = Number(process.env.VERIFICATION_MINUTES || '10') * 60 * 1000
+
+          exports.handler = async () => {
+            const cutoff = Date.now() - ageMs
+            let nextToken
+            let scanned = 0
+            let deleted = 0
+            let failures = 0
+
+            do {
+              const page = await cognito.send(new ListUsersCommand({
+                UserPoolId: poolId,
+                Limit: 60,
+                NextToken: nextToken,
+              }))
+
+              for (const user of page.Users ?? []) {
+                scanned += 1
+                if (user.UserStatus !== 'UNCONFIRMED') continue
+
+                const lastSeen = user.UserLastModifiedDate ?? user.UserCreateDate
+                if (!lastSeen || lastSeen.getTime() > cutoff) continue
+
+                try {
+                  await cognito.send(new AdminDeleteUserCommand({
+                    UserPoolId: poolId,
+                    Username: user.Username,
+                  }))
+                  deleted += 1
+                } catch (err) {
+                  failures += 1
+                  const name = err && typeof err === 'object' && 'name' in err ? err.name : 'Unknown'
+                  console.log('delete_failed', name)
+                }
+              }
+
+              nextToken = page.NextToken
+            } while (nextToken)
+
+            console.log(JSON.stringify({ scanned, deleted, failures }))
+            return { scanned, deleted, failures }
+          }
+
+  CleanupRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: overnight-desk-live-cleanup-unconfirmed
+      Description: Remove unverified Overnight Desk users after 10 minutes.
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Targets:
+        - Id: cleanup-unconfirmed
+          Arn: !GetAtt CleanupFunction.Arn
+
+  CleanupPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref CleanupFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CleanupRule.Arn
+
+Outputs:
+  FunctionName:
+    Value: !Ref CleanupFunction
+  RuleName:
+    Value: !Ref CleanupRule
