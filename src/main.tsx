@@ -139,7 +139,8 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   const isRobinhood = chain.id === 'robinhood'
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
-  const visiblePools = isRobinhood ? data?.pools ?? [] : publicPools?.chain === chain.id ? publicPools.rows : []
+  const workerPools = chain.id === 'eth' ? data?.pools ?? [] : []
+  const visiblePools = isRobinhood ? data?.pools ?? [] : workerPools.length ? workerPools : publicPools?.chain === chain.id ? publicPools.rows : []
   const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
   const preferredPool = useMemo(() => {
     const rows = data?.pools ?? []
