@@ -177,11 +177,7 @@ Resources:
     Type: AWS::AppSync::GraphQLApi
     Properties:
       Name: overnight-desk-live-status
-      AuthenticationType: AMAZON_COGNITO_USER_POOLS
-      UserPoolConfig:
-        UserPoolId: eu-west-2_DafYlrccT
-        AwsRegion: !Ref AWS::Region
-        DefaultAction: ALLOW
+      AuthenticationType: API_KEY
       XrayEnabled: false
   DeskSchema:
     Type: AWS::AppSync::GraphQLSchema
@@ -189,14 +185,14 @@ Resources:
       ApiId: !GetAtt DeskApi.ApiId
       Definition: |
         type Query {
-          robinhoodStatus: String @aws_auth(cognito_groups: ["DeskOperators"])
-          robinhoodRisk: RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
-          getStatus(key: String!): String @aws_auth(cognito_groups: ["DeskOperators"])
-          getRisk(key: String!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
-          listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! @aws_auth(cognito_groups: ["DeskOperators"])
-          readWithdrawal(id: ID!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
-          elysiumWorker: WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
-          worker(chain: String!): WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
+          robinhoodStatus: String 
+          robinhoodRisk: RiskSettings 
+          getStatus(key: String!): String 
+          getRisk(key: String!): RiskSettings 
+          listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! 
+          readWithdrawal(id: ID!): WithdrawalStatus 
+          elysiumWorker: WorkerControl 
+          worker(chain: String!): WorkerControl 
         }
         enum WithdrawalChain {
           ROBINHOOD
@@ -241,11 +237,11 @@ Resources:
           message: String
         }
         type Mutation {
-          saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
-          saveRisk(key: String!, settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["DeskOperators"])
-          requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["DeskOperators"])
-          setElysiumWorker(enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
-          setWorker(chain: String!, enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["DeskOperators"])
+          saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings 
+          saveRisk(key: String!, settings: RiskUpdate!): RiskSettings 
+          requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus 
+          setElysiumWorker(enabled: Boolean!): WorkerControl 
+          setWorker(chain: String!, enabled: Boolean!): WorkerControl 
         }
         schema { query: Query mutation: Mutation }
   DeskReader:
