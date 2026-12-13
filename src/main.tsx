@@ -1,5 +1,6 @@
 import { Amplify } from 'aws-amplify'
 import { fetchAuthSession } from 'aws-amplify/auth'
+import { Wallets } from './wallets'
 import { OperatorLogin } from './operator-login'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -350,6 +351,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
+      <a href="?page=wallets">Wallets</a>
       <button onClick={signOut}>Sign out</button>
       <ThemeSwitcher value={preference} onChange={choose}/>
       <AlertBell enabled={toastsEnabled} toggle={() => {
@@ -401,6 +403,8 @@ function Dashboard({ signOut }: { signOut: () => void }) {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <OperatorLogin>{signOut => <Dashboard signOut={signOut}/>}</OperatorLogin> :
+  {configured ? <OperatorLogin>{signOut => new URLSearchParams(location.search).get('page') === 'wallets'
+    ? <Wallets signOut={signOut}/>
+    : <Dashboard signOut={signOut}/>}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
 </StrictMode>)
