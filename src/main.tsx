@@ -1,10 +1,7 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Amplify } from 'aws-amplify'
-import { generateClient } from 'aws-amplify/api'
 import './styles.css'
 import { Button, ThemeSwitcher, Toast as ToastSurface, type ThemePreference } from './ui'
-import { AuthGate } from './auth'
 import { PoolChart, RiskPanel, WalletFloat, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
@@ -43,27 +40,28 @@ type Snapshot = {
 }
 
 const endpoint = import.meta.env.VITE_DESK_GRAPHQL_URL
-const userPoolId = import.meta.env.VITE_DESK_USER_POOL_ID
-const userPoolClientId = import.meta.env.VITE_DESK_USER_POOL_CLIENT_ID
-const configured = Boolean(endpoint && userPoolId && userPoolClientId)
-if (configured) {
-  Amplify.configure({
-    Auth: { Cognito: { userPoolId, userPoolClientId, loginWith: { email: true } } },
-    API: { GraphQL: { endpoint, region: 'eu-west-2', defaultAuthMode: 'userPool' } }
-  })
-}
-const client = configured ? generateClient() : null
+const apiKey = import.meta.env.VITE_DESK_API_KEY
+const configured = Boolean(endpoint && apiKey)
 
 type GraphQLResult<T> = { data?: T; errors?: { message: string }[] }
 
 async function graphqlRequest<T>(options: {
   query: string
   variables?: Record<string, unknown>
-  authMode?: 'userPool' | 'apiKey' | 'iam' | 'oidc'
 }): Promise<GraphQLResult<T>> {
-  const result = await client!.graphql(options)
-  if (!('data' in result)) throw new Error('Unexpected GraphQL response.')
-  return result as GraphQLResult<T>
+  if (!configured) throw new Error('Desk API is not configured.')
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+    },
+    body: JSON.stringify({ query: options.query, variables: options.variables }),
+  })
+  if (!response.ok) throw new Error(`GraphQL request failed (${response.status}).`)
+  const payload = await response.json() as GraphQLResult<T>
+  if (payload.errors?.length) throw new Error(payload.errors[0]?.message ?? 'GraphQL error.')
+  return payload
 }
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
 const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
@@ -104,7 +102,7 @@ function Brand() {
   return <a className="brand" href="#"><span aria-hidden="true" className="brand-icon">◒</span><span>Overnight Desk <small>LIVE</small></span></a>
 }
 
-function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
+function Dashboard() {
   const { theme, preference, choose } = useTheme()
   const lockWallet = useRef<() => Promise<void>>()
   const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
@@ -169,8 +167,8 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await client!.graphql<{ getStatus: string | null; getRisk: Risk | null; worker: WorkerControl | null }>({
-          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey, chainKey: workerKey }, authMode: 'userPool'
+        const result = await graphqlRequest<{ getStatus: string | null; getRisk: Risk | null; worker: WorkerControl | null }>({
+          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey, chainKey: workerKey }
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
@@ -181,7 +179,7 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
           setError('')
         }
       } catch {
-        if (!stale) setError('Couldn’t load the latest snapshot. Check your operator access or try again.')
+        if (!stale) setError('Couldn’t load the latest snapshot. Check the desk connection and try again.')
       } finally {
         if (!stale) {
           setLoading(false)
@@ -232,8 +230,8 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
   }, [chain, detailsKey, poolAddress, isRobinhood, version])
 
   async function saveRisk(settings: Risk) {
-    const result = await client!.graphql<{ saveRisk: Risk | null }>({
-      query: riskMutation, variables: { riskKey: workerRiskKey, settings }, authMode: 'userPool'
+    const result = await graphqlRequest<{ saveRisk: Risk | null }>({
+      query: riskMutation, variables: { riskKey: workerRiskKey, settings }
     })
     if (!('data' in result) || result.errors?.length || !result.data?.saveRisk) throw new Error('Risk save failed')
     setRisk(result.data.saveRisk)
@@ -244,9 +242,9 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     setWorkerBusy(true)
     setWorkerError('')
     try {
-      const result = await client!.graphql<{ setWorker: WorkerControl }>({
+      const result = await graphqlRequest<{ setWorker: WorkerControl }>({
         query: 'mutation SetWorker($chain: String!, $enabled: Boolean!) { setWorker(chain: $chain, enabled: $enabled) { enabled running updatedAt message } }',
-        variables: { chain: workerKey, enabled }, authMode: 'userPool'
+        variables: { chain: workerKey, enabled }
       })
       if (!('data' in result) || result.errors?.length || !result.data?.setWorker) throw new Error(`Could not change ${chain.label} worker`)
       setWorker(result.data.setWorker)
@@ -263,7 +261,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
     const result = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
       query: withdrawalReadQuery,
       variables: { id },
-      authMode: 'userPool',
     })
     if (result.errors?.length) {
       throw new Error(result.errors[0]?.message ?? "Couldn't read withdrawal status.")
@@ -282,7 +279,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
           requestedAt: new Date().toISOString(),
         },
       },
-      authMode: 'userPool',
     })
     if (result.errors?.length) {
       throw new Error(result.errors[0]?.message ?? 'Withdrawal request failed.')
@@ -328,7 +324,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
         if (!enabled) setToasts([])
         else setToasts([{ id: ++nextToastId.current, text: 'Toast notifications turned on' }])
       }}/>
-      <Button onClick={() => void Promise.resolve(lockWallet.current?.()).finally(() => signOut?.()).catch(() => {})}>Sign out</Button>
     </div></div></header>
     <main className="desk-scroll"><div className="shell">
       {error && <p className="notice" role="status">{error}</p>}
@@ -369,6 +364,6 @@ function Dashboard({ signOut }: { signOut: (() => void) | undefined }) {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <AuthGate>{(signOut) => <Dashboard signOut={signOut}/>}</AuthGate> :
-    <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Amplify backend to load desk status.</p></main>}
+  {configured ? <Dashboard/> :
+    <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
 </StrictMode>)
