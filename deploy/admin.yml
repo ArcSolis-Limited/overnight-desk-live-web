@@ -1,0 +1,167 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Overnight Desk account administration API
+Parameters:
+  PoolId:
+    Type: String
+  ClientId:
+    Type: String
+  Origin:
+    Type: String
+    Default: https://overnightdesk.arc-solis.com
+Resources:
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: overnight-desk-admin
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: [!Ref Origin]
+        AllowHeaders: [Authorization, Content-Type]
+        AllowMethods: [GET, POST]
+  Auth:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: DeskOperator
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Audience: [!Ref ClientId]
+        Issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 10
+        ThrottlingRateLimit: 4
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DeskAccounts
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [cognito-idp:ListUsers, cognito-idp:AdminCreateUser, cognito-idp:AdminListGroupsForUser, cognito-idp:AdminEnableUser, cognito-idp:AdminDisableUser]
+                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${PoolId}
+  Handler:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt Role.Arn
+      Timeout: 12
+      Environment:
+        Variables:
+          POOL_ID: !Ref PoolId
+          CLIENT_ID: !Ref ClientId
+      Code:
+        ZipFile: |
+          import json, os, re
+          import boto3
+          from botocore.exceptions import ClientError
+
+          client = boto3.client('cognito-idp')
+          pool = os.environ['POOL_ID']
+
+          def reply(status, body):
+              return {'statusCode': status, 'headers': {'cache-control': 'no-store'},
+                      'body': json.dumps(body)}
+
+          def handler(event, context):
+              claims = event.get('requestContext', {}).get('authorizer', {}).get('jwt', {}).get('claims', {})
+              actor = claims.get('username')
+              if claims.get('token_use') != 'access' or claims.get('client_id') != os.environ['CLIENT_ID'] or not actor:
+                  return reply(403, {'error': 'Access denied.'})
+              def groups(username):
+                  return client.get_paginator('admin_list_groups_for_user').paginate(
+                      UserPoolId=pool, Username=username).search('Groups[].GroupName')
+              try:
+                  if 'SuperUsers' not in groups(actor):
+                      return reply(403, {'error': 'Access denied.'})
+                  method = event['requestContext']['http']['method']
+                  if method == 'GET':
+                      token = (event.get('queryStringParameters') or {}).get('cursor')
+                      options = {'PaginationToken': token} if token else {}
+                      page = client.list_users(UserPoolId=pool, Limit=30, **options)
+                      users = []
+                      for u in page['Users']:
+                          attrs = {a['Name']: a['Value'] for a in u['Attributes']}
+                          users.append({'id': u['Username'], 'email': attrs.get('email'),
+                                        'enabled': u['Enabled'], 'status': u['UserStatus'],
+                                        'createdAt': u['UserCreateDate'].isoformat()})
+                      return reply(200, {'users': users, 'cursor': page.get('PaginationToken')})
+                  data = json.loads(event.get('body') or '{}')
+                  action = data.get('action')
+                  if action == 'invite':
+                      email = data.get('email')
+                      if not isinstance(email, str) or len(email) > 254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
+                          return reply(400, {'error': 'Enter a valid email address.'})
+                      client.admin_create_user(UserPoolId=pool, Username=email,
+                          UserAttributes=[{'Name': 'email', 'Value': email}],
+                          DesiredDeliveryMediums=['EMAIL'])
+                  elif action in ('enable', 'disable'):
+                      username = data.get('id')
+                      if not isinstance(username, str) or not 1 <= len(username) <= 128:
+                          return reply(400, {'error': 'Invalid account.'})
+                      if username == actor or 'SuperUsers' in groups(username):
+                          return reply(403, {'error': 'Superuser accounts are protected.'})
+                      operation = client.admin_enable_user if action == 'enable' else client.admin_disable_user
+                      operation(UserPoolId=pool, Username=username)
+                  else:
+                      return reply(400, {'error': 'Unknown action.'})
+                  print(json.dumps({'actor': claims.get('sub'), 'action': action, 'requestId': context.aws_request_id}))
+                  return reply(200, {'ok': True})
+              except (ValueError, AttributeError):
+                  return reply(400, {'error': 'Invalid request.'})
+              except ClientError as exc:
+                  code = exc.response['Error']['Code']
+                  print(json.dumps({'code': code, 'requestId': context.aws_request_id}))
+                  if code == 'UsernameExistsException':
+                      return reply(409, {'error': 'That email already has an account.'})
+                  return reply(503, {'error': 'Account service unavailable.'})
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Handler.Arn
+      PayloadFormatVersion: '2.0'
+  Read:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /accounts
+      Target: !Sub integrations/${Integration}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Auth
+  Write:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /accounts
+      Target: !Sub integrations/${Integration}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Auth
+  Invoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Handler
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/accounts
+Outputs:
+  Url:
+    Value: !GetAtt Api.ApiEndpoint

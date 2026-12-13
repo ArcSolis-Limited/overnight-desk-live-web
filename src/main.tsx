@@ -1,3 +1,4 @@
+import { AdminConsole } from './admin-console'
 import { Amplify } from 'aws-amplify'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { OperatorLogin } from './operator-login'
@@ -109,7 +110,20 @@ function Brand() {
   return <a className="brand" href="#"><span aria-hidden="true" className="brand-icon">◒</span><span>Overnight Desk <small>LIVE</small></span></a>
 }
 
-function Dashboard({ signOut }: { signOut: () => void }) {
+function DeskWorkspace({ signOut }: { signOut: () => void }) {
+  const [admin, setAdmin] = useState(false)
+  const [superuser, setSuperuser] = useState(false)
+  useEffect(() => {
+    void fetchAuthSession().then(session => {
+      const groups = session.tokens?.accessToken.payload['cognito:groups']
+      setSuperuser(Array.isArray(groups) && groups.includes('SuperUsers'))
+    }).catch(() => {})
+  }, [])
+  if (admin && superuser) return <AdminConsole close={() => setAdmin(false)}/>
+  return <Dashboard signOut={signOut} openAdmin={superuser ? () => setAdmin(true) : undefined}/>
+}
+
+function Dashboard({ signOut, openAdmin }: { signOut: () => void; openAdmin?: () => void }) {
   const { theme, preference, choose } = useTheme()
   const lockWallet = useRef<() => Promise<void>>()
   const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
@@ -324,6 +338,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
+      {openAdmin && <button onClick={openAdmin}>Admin console</button>}
       <button onClick={signOut}>Sign out</button>
       <ThemeSwitcher value={preference} onChange={choose}/>
       <AlertBell enabled={toastsEnabled} toggle={() => {
@@ -372,6 +387,6 @@ function Dashboard({ signOut }: { signOut: () => void }) {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <OperatorLogin>{signOut => <Dashboard signOut={signOut}/>}</OperatorLogin> :
+  {configured ? <OperatorLogin>{signOut => <DeskWorkspace signOut={signOut}/>}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
 </StrictMode>)

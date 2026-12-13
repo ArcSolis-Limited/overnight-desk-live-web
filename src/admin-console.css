@@ -1,0 +1,19 @@
+.desk-admin{--canvas:#141416;--panel:#19191c;--line:#323238;--text:#f2f2f4;--muted:#a4a4ad;--accent:#acb9ff;--control:#252529;min-height:100dvh;display:grid;grid-template-columns:202px minmax(0,1fr);background:var(--canvas);color:var(--text);font-size:13px;color-scheme:dark}
+.desk-admin[data-admin-theme=light]{--canvas:#f7f7f9;--panel:#fff;--line:#dedee4;--text:#19191c;--muted:#555561;--accent:#3346a0;--control:#f1f1f5;color-scheme:light}
+.desk-admin aside{display:flex;flex-direction:column;gap:22px;border-right:1px solid var(--line);padding:24px 16px;background:var(--panel)}
+.desk-admin aside strong{font-size:15px}
+.desk-admin nav{display:grid;gap:5px}.desk-admin nav a{color:var(--text);padding:8px;border-radius:6px;background:var(--control)}
+.admin-content{padding:24px;min-width:0;max-width:1530px;width:100%;margin:auto auto 0;align-self:start}
+.admin-content header,.admin-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.admin-content header{justify-content:space-between;margin-bottom:18px}
+.desk-admin h1{font-size:26px;letter-spacing:-.04em;margin:4px 0}.desk-admin h2{font-size:14px;margin:0}
+.desk-admin small,.admin-wallets p{color:var(--muted)}.admin-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.admin-metrics div,.admin-panel{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.admin-metrics div{display:grid;gap:6px;padding:12px}.admin-metrics strong{font-size:23px}
+.admin-panel{margin:12px 0;overflow:auto}.admin-toolbar,.admin-wallets{padding:10px 12px}.admin-toolbar h2{margin-right:auto}
+.desk-admin input{border:1px solid var(--line);background:var(--canvas);border-radius:6px;padding:6px 9px;min-width:0}
+.desk-admin button{background:var(--control);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+.desk-admin table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}.desk-admin th,.desk-admin td{padding:8px 12px;border-top:1px solid var(--line)}
+.desk-admin th{background:var(--control);color:var(--muted);font-weight:550}.admin-badge{border:1px solid var(--line);border-radius:99px;padding:2px 7px}
+.admin-badge[data-enabled=true]{color:var(--accent)}.admin-alert{border:1px solid var(--line);padding:10px;border-radius:8px}
+@media(max-width:700px){.desk-admin{grid-template-columns:minmax(0,1fr)}.desk-admin aside{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);gap:10px}.desk-admin nav{display:flex}.admin-content{padding:12px}}
