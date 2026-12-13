@@ -542,6 +542,10 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .auth-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted)}
 .auth-foot button{border:0;background:transparent;color:var(--accent);padding:0;font-size:.8rem}
 .auth-foot button:hover{background:transparent;text-decoration:underline}
+.auth-resend{display:grid;justify-items:center;margin-top:10px}
+.auth-resend button{border:0;background:transparent;color:var(--accent);padding:6px 0;font-size:.8rem}
+.auth-resend button:hover:not(:disabled){background:transparent;text-decoration:underline}
+.auth-resend button:disabled{color:var(--muted);cursor:not-allowed}
 .auth-note{margin:14px 0 0;font-size:.76rem;color:var(--muted);line-height:1.45}
 .auth-code{text-align:center;letter-spacing:.45em;font-size:1.25rem;font-variant-numeric:tabular-nums}
 .auth-loading-text{color:var(--muted);font-size:.9rem;margin:0}
