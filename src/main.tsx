@@ -1,3 +1,6 @@
+import { Amplify } from 'aws-amplify'
+import { fetchAuthSession } from 'aws-amplify/auth'
+import { OperatorLogin } from './operator-login'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
@@ -40,8 +43,10 @@ type Snapshot = {
 }
 
 const endpoint = import.meta.env.VITE_DESK_GRAPHQL_URL
-const apiKey = import.meta.env.VITE_DESK_API_KEY
-const configured = Boolean(endpoint && apiKey)
+const userPoolId = import.meta.env.VITE_DESK_USER_POOL_ID
+const userPoolClientId = import.meta.env.VITE_DESK_USER_POOL_CLIENT_ID
+const configured = Boolean(endpoint && userPoolId && userPoolClientId)
+if (configured) Amplify.configure({ Auth: { Cognito: { userPoolId, userPoolClientId, loginWith: { email: true } } } })
 
 type GraphQLResult<T> = { data?: T; errors?: { message: string }[] }
 
@@ -50,11 +55,13 @@ async function graphqlRequest<T>(options: {
   variables?: Record<string, unknown>
 }): Promise<GraphQLResult<T>> {
   if (!configured) throw new Error('Desk API is not configured.')
+  const token = (await fetchAuthSession()).tokens?.accessToken
+  if (!token) throw new Error('Sign in to access the desk.')
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': apiKey,
+      Authorization: token.toString(),
     },
     body: JSON.stringify({ query: options.query, variables: options.variables }),
   })
@@ -102,7 +109,7 @@ function Brand() {
   return <a className="brand" href="#"><span aria-hidden="true" className="brand-icon">◒</span><span>Overnight Desk <small>LIVE</small></span></a>
 }
 
-function Dashboard() {
+function Dashboard({ signOut }: { signOut: () => void }) {
   const { theme, preference, choose } = useTheme()
   const lockWallet = useRef<() => Promise<void>>()
   const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
@@ -317,6 +324,7 @@ function Dashboard() {
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
+      <button onClick={signOut}>Sign out</button>
       <ThemeSwitcher value={preference} onChange={choose}/>
       <AlertBell enabled={toastsEnabled} toggle={() => {
         const enabled = !toastsEnabled
@@ -364,6 +372,6 @@ function Dashboard() {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <Dashboard/> :
+  {configured ? <OperatorLogin>{signOut => <Dashboard signOut={signOut}/>}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
 </StrictMode>)

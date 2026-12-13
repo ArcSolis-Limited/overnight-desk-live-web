@@ -1,11 +1,21 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: AppSync API for Overnight Desk Live
+Parameters:
+  OperatorPoolId:
+    Type: String
+  OperatorClientId:
+    Type: String
 Resources:
   DeskApi:
     Type: AWS::AppSync::GraphQLApi
     Properties:
       Name: overnight-desk-live-status
-      AuthenticationType: API_KEY
+      AuthenticationType: AMAZON_COGNITO_USER_POOLS
+      UserPoolConfig:
+        UserPoolId: !Ref OperatorPoolId
+        AwsRegion: !Ref AWS::Region
+        DefaultAction: DENY
+        AppIdClientRegex: !Ref OperatorClientId
       XrayEnabled: false
   DeskSchema:
     Type: AWS::AppSync::GraphQLSchema
@@ -13,14 +23,14 @@ Resources:
       ApiId: !GetAtt DeskApi.ApiId
       Definition: |
         type Query {
-          robinhoodStatus: String 
-          robinhoodRisk: RiskSettings 
-          getStatus(key: String!): String 
-          getRisk(key: String!): RiskSettings 
-          listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! 
-          readWithdrawal(id: ID!): WithdrawalStatus 
-          elysiumWorker: WorkerControl 
-          worker(chain: String!): WorkerControl 
+          robinhoodStatus: String @aws_auth(cognito_groups: ["SuperUsers"])
+          robinhoodRisk: RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          getStatus(key: String!): String @aws_auth(cognito_groups: ["SuperUsers"])
+          getRisk(key: String!): RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! @aws_auth(cognito_groups: ["SuperUsers"])
+          readWithdrawal(id: ID!): WithdrawalStatus @aws_auth(cognito_groups: ["SuperUsers"])
+          elysiumWorker: WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
+          worker(chain: String!): WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
         }
         enum WithdrawalChain {
           ROBINHOOD
@@ -65,11 +75,11 @@ Resources:
           message: String
         }
         type Mutation {
-          saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings 
-          saveRisk(key: String!, settings: RiskUpdate!): RiskSettings 
-          requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus 
-          setElysiumWorker(enabled: Boolean!): WorkerControl 
-          setWorker(chain: String!, enabled: Boolean!): WorkerControl 
+          saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          saveRisk(key: String!, settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["SuperUsers"])
+          setElysiumWorker(enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
+          setWorker(chain: String!, enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
         }
         schema { query: Query mutation: Mutation }
   DeskReader:
@@ -402,33 +412,12 @@ Resources:
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          const withdrawal = ctx.args.withdrawal;
-          const amount = withdrawal.amount;
-          const destination = withdrawal.destination;
-          const requestedAt = withdrawal.requestedAt;
-          if (amount.length === 0 || amount === '0') {
-            util.error('Invalid amount');
-          }
-          if (destination.substring(0, 2) !== '0x' || destination.length !== 42) {
-            util.error('Invalid destination address');
-          }
-          if (!requestedAt) {
-            util.error('Invalid requestedAt');
-          }
-          const id = 'withdrawal-' + util.autoId();
-          const item = { id: id, chain: withdrawal.chain, amount: amount, destination: destination, status: 'pending', requestedAt: requestedAt, updatedAt: requestedAt, attempts: 0 };
-          ctx.stash.result = item;
-          return {
-            operation: 'PutItem',
-            key: util.dynamodb.toMapValues({ id: id }),
-            attributeValues: util.dynamodb.toMapValues(item),
-            condition: { expression: 'attribute_not_exists(id)' },
-          };
+          return util.unauthorized();
         }
-        export function response(ctx) {
-          if (ctx.error) util.error('Could not create withdrawal request');
-          return ctx.stash.result;
+        export function response() {
+          return null;
         }
+
 Outputs:
   GraphqlEndpoint:
     Value: !GetAtt DeskApi.GraphQLUrl
