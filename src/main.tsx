@@ -145,8 +145,19 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const isRobinhood = chain.id === 'robinhood'
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
-  const workerPools = chain.id === 'eth' && data?.chainId === 1 && Date.now() - Date.parse(data.updatedAt) < 180_000 ? data.pools : []
-  const visiblePools = isRobinhood ? data?.pools ?? [] : [...workerPools, ...(publicPools?.chain === chain.id ? publicPools.rows.filter(row => !workerPools.some(worker => worker.pool === row.pool)) : [])]
+  const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
+  const workerPools = ethereumData?.pools ?? []
+  const discoveredPools = publicPools?.chain === chain.id ? publicPools.rows : []
+  const monitoredPools = workerPools.filter(row => row.pool === ethereumData?.pending?.pool ||
+    row.pool === ethereumData?.position?.pool ||
+    (!ethereumData?.position?.pool && row.name === ethereumData?.position?.name))
+  const visiblePools = isRobinhood ? data?.pools ?? [] : [
+    ...monitoredPools.filter(row => !discoveredPools.some(pool => pool.pool === row.pool)),
+    ...discoveredPools.map(row => {
+      const worker = workerPools.find(pool => pool.pool === row.pool)
+      return worker ? { ...row, stage: worker.stage, feeBps: worker.feeBps, tickSpacing: worker.tickSpacing } : row
+    })
+  ]
   const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
   const preferredPool = useMemo(() => {
     const rows = data?.pools ?? []
@@ -217,7 +228,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       }
     }
     void load()
-    const timer = setInterval(load, 60_000)
+    const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
   }, [chain, isRobinhood, version])
 
@@ -347,6 +358,8 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     <main className="desk-scroll"><div className="shell">
       {error && <p className="notice" role="status">{error}</p>}
       {data?.issue && <p className="notice" role="status">{data.issue}</p>}
+      {chain.id === 'eth' && publicPools?.chain === 'eth' && publicPools.failed &&
+        <p className="notice" role="status">Ethereum pool feed unavailable. Showing the last available list.</p>}
       <div className="terminal-grid">
         <div className="terminal-market">
           <PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}

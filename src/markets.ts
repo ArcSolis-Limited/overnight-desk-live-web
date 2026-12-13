@@ -80,7 +80,7 @@ function imageURL(value: unknown) {
 
 type PoolResponse = {
   attributes?: {
-    address?: string; base_token_price_usd?: string; reserve_in_usd?: string; market_cap_usd?: string; name?: string
+    address?: string; base_token_price_usd?: string; reserve_in_usd?: string; market_cap_usd?: string; name?: string; pool_created_at?: string
     transactions?: { m5?: { buys?: number; sells?: number } }
   }
   relationships?: { base_token?: { data?: { id?: string } } }
@@ -124,12 +124,13 @@ async function fetchDexImage(chainId: string, pool: string, signal: AbortSignal)
 }
 
 export async function fetchPools(chain: Chain, signal: AbortSignal, address?: string): Promise<Pool[]> {
-  const path = address ? 'pools/' + encodeURIComponent(address) : 'trending_pools'
+  const recent = chain.id === 'eth' && !address
+  const path = address ? 'pools/' + encodeURIComponent(address) : recent ? 'new_pools' : 'trending_pools'
   const body = await readMarket(chain.id + '/' + path + '?include=base_token', signal)
   const includes = new Map<string, Record<string, unknown>>(
     (Array.isArray(body.included) ? body.included : []).map((entry: { id: string; attributes: Record<string, unknown> }) => [entry.id, entry.attributes])
   )
-  const rows: Pool[] = (Array.isArray(body.data) ? body.data : [body.data]).slice(0, 12).flatMap((row: PoolResponse | null) => {
+  const rows: Pool[] = (Array.isArray(body.data) ? body.data : [body.data]).flatMap((row: PoolResponse | null) => {
     const a = row?.attributes
     const token = includes.get(row?.relationships?.base_token?.data?.id ?? '')
     const price = positive(a?.base_token_price_usd)
@@ -137,9 +138,10 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
     return [{ pool: String(a.address).toLowerCase(), name: String(a.name ?? 'Unknown pool').slice(0, 100), price,
       liquidity: positive(a.reserve_in_usd) ?? 0, marketCap: positive(a.market_cap_usd),
       symbol: typeof token?.symbol === 'string' ? token.symbol.slice(0, 16) : undefined,
-      image: imageURL(token?.image_url), buys: a.transactions?.m5?.buys, sells: a.transactions?.m5?.sells }]
+      image: imageURL(token?.image_url), createdAt: a.pool_created_at, buys: a.transactions?.m5?.buys, sells: a.transactions?.m5?.sells }]
   })
-  return Promise.all(rows.map(async (pool, index) => pool.image || index > 0
+  if (recent) rows.sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
+  return Promise.all(rows.slice(0, 12).map(async (pool, index) => pool.image || index > 0
     ? pool
     : { ...pool, image: await fetchDexImage(chain.id, pool.pool, signal) }))
 }

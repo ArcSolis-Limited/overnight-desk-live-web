@@ -230,7 +230,7 @@ function PoolsTable({ pools, selected, onSelect, chain }: {
 }) {
   return <div className="pools-table-wrap">
     <div className="pools-header">
-      <span className="pools-count">{pools.length} pools discovered</span>
+      <span className="pools-count">{pools.length} {chain.id === 'eth' ? 'recent or monitored pools' : 'pools discovered'}</span>
     </div>
     {pools.length > 0 ? (
       <div className="table-container pools-table">
