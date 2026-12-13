@@ -22,6 +22,7 @@ import {
 } from './withdrawal'
 
 type Snapshot = {
+  chainId?: number
   mode: 'shadow' | 'live'
   stage: string
   issue: string | null
@@ -144,20 +145,20 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const isRobinhood = chain.id === 'robinhood'
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
-  const workerPools = chain.id === 'eth' ? data?.pools ?? [] : []
-  const visiblePools = isRobinhood ? data?.pools ?? [] : workerPools.length ? workerPools : publicPools?.chain === chain.id ? publicPools.rows : []
+  const workerPools = chain.id === 'eth' && data?.chainId === 1 && Date.now() - Date.parse(data.updatedAt) < 180_000 ? data.pools : []
+  const visiblePools = isRobinhood ? data?.pools ?? [] : [...workerPools, ...(publicPools?.chain === chain.id ? publicPools.rows.filter(row => !workerPools.some(worker => worker.pool === row.pool)) : [])]
   const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
   const preferredPool = useMemo(() => {
     const rows = data?.pools ?? []
     return rows.find(row => /discovered/i.test(row.stage ?? '')) ?? rows[rows.length - 1] ?? rows[0]
   }, [data?.pools])
   useEffect(() => {
-    if (!preferredPool) return
+    if (!isRobinhood || !preferredPool) return
     setSelectedPool(current => {
       if (current && (data?.pools ?? []).some(row => row.pool === current)) return current
       return preferredPool.pool
     })
-  }, [preferredPool?.pool, data?.pools])
+  }, [isRobinhood, preferredPool?.pool, data?.pools])
   const pool = basePool && metadata?.pool === basePool.pool && isRobinhood
     ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
     : basePool
@@ -165,6 +166,10 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const detailsKey = chain.id + ':' + poolAddress
   const activity = isRobinhood ? data?.activity ?? [] : []
   const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
+  const workerCandles = poolAddress ? data?.chartData?.[poolAddress] : undefined
+  const cachedCandles = workerCandles?.candles.length && Date.now() - Date.parse(workerCandles.checkedAt) < 180_000
+    ? workerCandles : undefined
+  const displayCandles = cachedCandles ?? currentDetails?.candles ?? workerCandles
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [version, refresh] = useState(0)
@@ -225,16 +230,22 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         try {
           const [found] = await fetchPools(chain, controller.signal, address)
           if (!controller.signal.aborted) setMetadata(found)
-        } catch { /* Worker data still renders if the public metadata feed is down. */ }
-      } else {
-        const data = await fetchPoolDetails(chain, address, controller.signal)
-        if (!controller.signal.aborted) setPublicDetails({ key: detailsKey, data })
+        } catch { /* Keep the last metadata on provider errors. */ }
       }
+      if (cachedCandles) return
+      const details = await fetchPoolDetails(chain, address, controller.signal)
+      if (!controller.signal.aborted) setPublicDetails(previous => ({
+        key: detailsKey,
+        data: {
+          candles: details.candles ?? (previous?.key === detailsKey ? previous.data.candles : undefined),
+          trades: details.trades ?? (previous?.key === detailsKey ? previous.data.trades : undefined)
+        }
+      }))
     }
     void load()
-    const timer = setInterval(load, 60_000)
+    const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, detailsKey, poolAddress, isRobinhood, version])
+  }, [chain, detailsKey, poolAddress, isRobinhood, Boolean(cachedCandles), version])
 
   async function saveRisk(settings: Risk) {
     const result = await graphqlRequest<{ saveRisk: Risk | null }>({
@@ -340,10 +351,10 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         <div className="terminal-market">
           <PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
             selected={selectedPool} choose={setSelectedPool}
-            charts={isRobinhood ? data?.chartData : pool && currentDetails?.candles ? { [pool.pool]: currentDetails.candles } : undefined}
+            charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>
-          <TradePanel pool={pool} pools={visiblePools} market={isRobinhood ? pool && data?.tradeData?.[pool.pool] : currentDetails?.trades}
+          <TradePanel pool={pool} pools={visiblePools} market={(pool && data?.tradeData?.[pool.pool]) ?? currentDetails?.trades}
             position={position} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>

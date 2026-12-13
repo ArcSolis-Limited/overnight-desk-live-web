@@ -45,10 +45,29 @@ export function capMultiplier(pool?: Pool) {
 }
 
 const api = 'https://api.geckoterminal.com/api/v2/networks/'
+const marketCache = new Map<string, { expires: number; value: Promise<any> }>()
+let marketCooldown = 0
+
 async function readMarket(path: string, signal: AbortSignal) {
-  const response = await fetch(api + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]), headers: { Accept: 'application/json' } })
-  if (!response.ok) throw new Error('Market feed unavailable')
-  return response.json()
+  signal.throwIfAborted()
+  const cached = marketCache.get(path)
+  if (cached && cached.expires > Date.now()) return cached.value
+  if (Date.now() < marketCooldown) throw new Error('Market feed is rate limited')
+  if (marketCache.size >= 120) marketCache.delete(marketCache.keys().next().value!)
+  const value = fetch(api + path, { signal: AbortSignal.timeout(12_000), headers: { Accept: 'application/json' } }).then(response => {
+    if (response.status === 429) {
+      const retry = response.headers.get('Retry-After')
+      const delay = retry && Number.isFinite(Number(retry)) ? Number(retry)*1000 : retry ? Date.parse(retry)-Date.now() : 0
+      marketCooldown = Math.max(marketCooldown, Date.now() + Math.max(120_000, delay || 0))
+    }
+    if (!response.ok) throw new Error('Market feed unavailable')
+    return response.json()
+  }).catch(error => {
+    marketCache.delete(path)
+    throw error
+  })
+  marketCache.set(path, { expires: Date.now() + 120_000, value })
+  return value
 }
 
 function imageURL(value: unknown) {
@@ -120,7 +139,7 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
       symbol: typeof token?.symbol === 'string' ? token.symbol.slice(0, 16) : undefined,
       image: imageURL(token?.image_url), buys: a.transactions?.m5?.buys, sells: a.transactions?.m5?.sells }]
   })
-  return Promise.all(rows.map(async pool => pool.image
+  return Promise.all(rows.map(async (pool, index) => pool.image || index > 0
     ? pool
     : { ...pool, image: await fetchDexImage(chain.id, pool.pool, signal) }))
 }

@@ -171,7 +171,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
   const chart = useRef<Plot | null>(null)
   const pool = pools.find(item => item.pool === selected) ?? pools[0]
   const data = pool && charts?.[pool.pool]
-  const multiplier = measure === 'price' ? 1 : capMultiplier(pool)
+  const cap = measure === 'cap' ? capMultiplier(pool) : null
+  const multiplier = cap ?? 1
+  const chartMeasure = cap === null ? 'price' : 'cap'
   const candles = useMemo(() => multiplier === null ? [] : aggregate(data?.candles ?? [], interval).map(
     ([time, open, high, low, close, volume]) => ({
       time, open: open * multiplier, high: high * multiplier, low: low * multiplier, close: close * multiplier, volume
@@ -189,9 +191,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     const close = candles.at(-1)!.close
     chart.current?.render({
       candles, timeframe: interval === 60 ? '1h' : interval + 'm', markers: [], theme, symbol: pool?.symbol || pool?.name,
-      pipDigits: measure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
+      pipDigits: chartMeasure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
-  }, [ready, candles, interval, pool, theme, measure])
+  }, [ready, candles, interval, pool, theme, chartMeasure])
   const headline = measure === 'cap' ? pool?.marketCap : pool?.price
   const label = measure === 'cap' ? 'Market cap' : 'Price'
   
@@ -233,6 +235,7 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
       </div>
     </div>
+    {ready && measure === 'cap' && cap === null && <p>Market cap unavailable · chart shows price.</p>}
     {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
       <p className="chart-empty" role="status">{pool && measure === 'cap' && multiplier === null
         ? 'Circulating market cap is unavailable for this pool.' : 'Waiting for candles for this pool.'}</p>}
