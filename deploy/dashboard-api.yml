@@ -10,6 +10,11 @@ Resources:
       UsernameAttributes: [email]
       UsernameConfiguration: { CaseSensitive: false }
       AutoVerifiedAttributes: [email]
+      EmailConfiguration:
+        EmailSendingAccount: DEVELOPER
+        From: info@arc-solis.com
+        ReplyToEmailAddress: info@arc-solis.com
+        SourceArn: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/arc-solis.com
       Schema:
         - Name: email_2fa_required
           AttributeDataType: String
@@ -66,7 +71,7 @@ Resources:
       MemorySize: 256
       Environment:
         Variables:
-          SES_FROM_EMAIL: no-reply@arc-solis.com
+          SES_FROM_EMAIL: info@arc-solis.com
       Code:
         ZipFile: |
           const crypto = require('crypto')
