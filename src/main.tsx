@@ -25,6 +25,7 @@ type Snapshot = {
   chainId?: number
   manualExecution?: boolean
   manualPools?: string[]
+  manualMarkets?: Pool[]
   mode: 'shadow' | 'live'
   stage: string
   issue: string | null
@@ -148,7 +149,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
   const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
-  const workerPools = ethereumData?.pools ?? []
+  const workerPools = [...(ethereumData?.pools ?? []), ...(ethereumData?.manualMarkets ?? [])]
   const discoveredPools = publicPools?.chain === chain.id ? publicPools.rows : []
   const monitoredPools = workerPools.filter(row => ethereumData?.manualPools?.includes(row.pool) || row.pool === ethereumData?.pending?.pool ||
     row.pool === ethereumData?.position?.pool ||
