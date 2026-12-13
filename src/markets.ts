@@ -146,10 +146,10 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
     : { ...pool, image: await fetchDexImage(chain.id, pool.pool, signal) }))
 }
 
-export async function fetchPoolDetails(chain: Chain, pool: string, signal: AbortSignal, reverse = false) {
+export async function fetchPoolDetails(chain: Chain, pool: string, signal: AbortSignal) {
   const path = chain.id + '/pools/' + encodeURIComponent(pool)
   const [candles, trades] = await Promise.allSettled([
-    readMarket(path + '/ohlcv/minute?aggregate=5&limit=96&currency=usd&token=' + (reverse ? 'quote' : 'base'), signal),
+    readMarket(path + '/ohlcv/minute?aggregate=5&limit=96&currency=usd&token=base', signal),
     readMarket(path + '/trades', signal),
   ])
   const checkedAt = new Date().toISOString()
@@ -160,11 +160,10 @@ export async function fetchPoolDetails(chain: Chain, pool: string, signal: Abort
   const tradeRows = trades.status === 'fulfilled' ? trades.value.data : null
   const parsed: Trade[] = Array.isArray(tradeRows) ? tradeRows.slice(0, 30).flatMap(({ id, attributes: a }) => {
     if (!['buy', 'sell'].includes(a?.kind) || !/^0x[\da-f]{64}$/i.test(a?.tx_hash) || !Number.isFinite(Date.parse(a?.block_timestamp))) return []
-    const receiving = (a.kind === 'buy') !== reverse
-    const amount = positive(receiving ? a.to_token_amount : a.from_token_amount)
+    const amount = positive(a.kind === 'buy' ? a.to_token_amount : a.from_token_amount)
     const usd = positive(a.volume_in_usd)
-    const tokenPrice = positive(receiving ? a.price_to_in_usd : a.price_from_in_usd)
-    return [{ id: String(id), at: a.block_timestamp, side: receiving ? 'buy' : 'sell', amount, usd, tokenPrice,
+    const tokenPrice = positive(a.kind === 'buy' ? a.price_to_in_usd : a.price_from_in_usd)
+    return [{ id: String(id), at: a.block_timestamp, side: a.kind, amount, usd, tokenPrice,
       maker: /^0x[\da-f]{40}$/i.test(a.tx_from_address) ? a.tx_from_address : null, hash: a.tx_hash }]
   }) : []
   return { candles: rows.length ? { candles: rows, checkedAt } : undefined,

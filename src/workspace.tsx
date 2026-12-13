@@ -1,6 +1,4 @@
-import { formatUnits } from 'viem'
-import { manualEndpoint, readManualOrder, type ManualOrder } from './manual-ticket'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Button, ResizableCard, Input, Label, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui'
 import { CoinIcon } from './terminal-controls'
 
@@ -84,40 +82,10 @@ function initialPresets() {
   } catch { return defaults }
 }
 
-export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, measure, manualReady, manualBuyApproved }: {
-  pool?: Pool; position: Position | null; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; notify: (text: string) => void; chain: Chain; measure: Measure; manualReady: boolean; manualBuyApproved: boolean
+export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, measure }: {
+  pool?: Pool; position: Position | null; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; notify: (text: string) => void; chain: Chain; measure: Measure
 }) {
   const [side, setSide] = useState<Side>('buy')
-  const [manualOrder, setManualOrder] = useState<ManualOrder | null>(null)
-  const [manualBusy, setManualBusy] = useState(false)
-  const [manualError, setManualError] = useState('')
-  const manualChain = chain.id === 'eth' ? 'ethereum' : chain.id
-  const manualAvailable = Boolean(manualEndpoint && manualReady && wallet && mode === 'live' && ['ethereum', 'elysium', 'robinhood'].includes(manualChain))
-  useEffect(() => {
-    if (!manualAvailable) return
-    let active = true
-    let timer: ReturnType<typeof setTimeout>
-    async function read() {
-      try {
-        const order = await readManualOrder(manualChain)
-        if (!active) return
-        setManualOrder(order)
-        timer = setTimeout(read, order && !['failed', 'completed'].includes(order.status) ? 4000 : 15000)
-      } catch {
-        if (active) timer = setTimeout(read, 15000)
-      }
-    }
-    void read()
-    return () => { active = false; clearTimeout(timer) }
-  }, [manualAvailable, manualChain])
-
-  async function submitManual(action: object) {
-    setManualBusy(true)
-    setManualError('')
-    try { setManualOrder(await readManualOrder(manualChain, action)) }
-    catch (error) { setManualError(error instanceof Error ? error.message : 'Manual order unavailable') }
-    finally { setManualBusy(false) }
-  }
   const [orderType, setOrderType] = useState<'market' | 'limit'>('market')
   const [amount, setAmount] = useState('')
   const [limits, setLimits] = useState({ cap: '', price: '' })
@@ -138,10 +106,8 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
     setPresets(next); writePreference('overnight-live-amounts', JSON.stringify(next)); setEditing(false); setPresetError('')
     notify('Amount presets saved')
   }
-  const liveMarket = manualAvailable && orderType === 'market'
-  const fullExit = liveMarket && side === 'sell'
-  const unit = side === 'buy' ? chain.ticker + (liveMarket ? ' eq.' : '') : '% of position'
-  const formValid = (fullExit ? Boolean(position) : validAmount(amount, side)) && (orderType === 'market' || Number(limit) > 0)
+  const unit = side === 'buy' ? chain.ticker : '% of position'
+  const formValid = validAmount(amount, side) && (orderType === 'market' || Number(limit) > 0)
   return <ResizableCard resizeId="execution" className="panel execution" aria-label="Execution ticket">
     <div className="panel-head">
       <div className="panel-title">
@@ -163,10 +129,6 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
       {!editing && <form onSubmit={event => {
         event.preventDefault()
         if (!formValid || !pool) return
-        if (liveMarket) {
-          void submitManual({ action: 'review', side: side.toUpperCase(), pool: pool.pool, wallet, amount })
-          return
-        }
         const message = `${side === 'buy' ? 'Buy' : 'Sell'} ${amount} ${unit} · ${pool.name} · ${orderType === 'limit' ? 'Limit at ' + marketValue(Number(limit), measure) + (measure === 'cap' ? ' market cap' : '') : 'Market draft'}`
         setDraft({ text: message, measure }); notify('Order draft prepared')
       }}>
@@ -174,31 +136,18 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
           <Button type="button" aria-pressed={orderType === 'market'} onClick={() => { setOrderType('market'); setDraft(undefined) }}>Market</Button>
           <Button type="button" aria-pressed={orderType === 'limit'} onClick={() => { setOrderType('limit'); setDraft(undefined) }}>Limit</Button>
         </div>
-        {fullExit ? <p>Sell the full tracked position.</p> : <><Label className="amount-field"><span>Amount</span><Input aria-label={`Amount in ${unit}`} inputMode="decimal" value={amount}
+        <Label className="amount-field"><span>Amount</span><Input aria-label={`Amount in ${unit}`} inputMode="decimal" value={amount}
           placeholder="0" onChange={e => { setAmount(e.target.value); setDraft(undefined) }}/><span>{unit}</span></Label>
         <div className="amount-presets" aria-label="Amount presets">
           {presets[side].map((value, i) => <Button type="button" key={i} aria-pressed={amount === value}
             onClick={() => { setAmount(value); setDraft(undefined) }}>{value}{side === 'sell' ? '%' : ''}</Button>)}
           <Button type="button" onClick={() => { setValues([...presets[side]]); setEditing(true) }}>Edit</Button>
         </div>
-        </>}
         {orderType === 'limit' && <Label className="amount-field limit-field"><span>{measure === 'cap' ? 'Limit market cap' : 'Limit price'}</span>
           <Input aria-label={measure === 'cap' ? 'Limit market cap USD' : 'Limit price USD'} type="number" min="0" step="any" value={limit} placeholder="0.00"
             onChange={e => { setLimits({ ...limits, [measure]: e.target.value }); setDraft(undefined) }}/><span>USD</span></Label>}
-        <Button className="draft-action" type="submit" disabled={!pool || !formValid || manualBusy || (liveMarket && side === 'buy' && !manualBuyApproved)}>Review {side}{liveMarket ? ' quote' : ' draft'}</Button>
-        <p className="rail-note">{liveMarket ? side === 'buy' && !manualBuyApproved ? 'Select a worker-approved pool for a live buy.' : 'Uses the existing desk wallet and worker limits.' : 'Draft only. No transaction will be submitted.'}</p>
-        {manualError && <p role="alert">{manualError}</p>}
-        {manualAvailable && manualOrder && <div className="draft-result" role="status">
-          <p>{manualOrder.side} · {manualOrder.status} {manualOrder.message}</p>
-          {manualOrder.status === 'quoted' && manualOrder.minOut && <>
-            <p>Input: {manualOrder.side === 'BUY' ? manualOrder.amount + ' ' + manualOrder.currency + ' ' + chain.ticker : 'full tracked position'}</p>
-            <p>Minimum output: {formatUnits(BigInt(manualOrder.minOut), manualOrder.outputDecimals ?? 18)} · {manualOrder.outputAsset}</p>
-            <p>Gas cap per transaction: {manualOrder.feeCap} {chain.ticker}. Expires {new Date(manualOrder.expiresAt).toLocaleTimeString()}.</p>
-            <Button type="button" disabled={manualBusy || manualOrder.pool !== pool?.pool || Date.now() >= manualOrder.expiresAt}
-              onClick={() => void submitManual({ action: 'confirm', orderId: manualOrder.orderId })}>Confirm {manualOrder.side.toLowerCase()}</Button>
-          </>}
-          {manualOrder.hash && <a href={chain.explorer + '/tx/' + manualOrder.hash} target="_blank" rel="noreferrer">View transaction</a>}
-        </div>}
+        <Button className="draft-action" type="submit" disabled={!pool || !formValid}>Review {side} draft</Button>
+        <p className="rail-note">Drafts are for review. Automated execution is handled by the desk worker.</p>
         {draft?.measure === measure && <p className="draft-result" role="status">{draft.text}. No order placed.</p>}
       </form>}
       {editing && <form onSubmit={savePresets} className="preset-editor">
