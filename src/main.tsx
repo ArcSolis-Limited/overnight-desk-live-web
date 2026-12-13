@@ -173,7 +173,8 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       return preferredPool.pool
     })
   }, [isRobinhood, preferredPool?.pool, data?.pools])
-  const pool = basePool && metadata?.pool === basePool.pool && isRobinhood
+  const reversePool = isRobinhood && basePool?.pool === '0xa791e5169faf703c0b63fd9552c33ec1128a773a00f5dc33a640da62a022cd35'
+  const pool = basePool && metadata?.pool === basePool.pool && isRobinhood && !reversePool
     ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
     : basePool
   const poolAddress = basePool?.pool
@@ -240,14 +241,14 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     const controller = new AbortController()
     const address = poolAddress
     async function load() {
-      if (isRobinhood) {
+      if (isRobinhood && !reversePool) {
         try {
           const [found] = await fetchPools(chain, controller.signal, address)
           if (!controller.signal.aborted) setMetadata(found)
         } catch { /* Keep the last metadata on provider errors. */ }
       }
       if (cachedCandles) return
-      const details = await fetchPoolDetails(chain, address, controller.signal)
+      const details = await fetchPoolDetails(chain, address, controller.signal, reversePool)
       if (!controller.signal.aborted) setPublicDetails(previous => ({
         key: detailsKey,
         data: {
@@ -259,7 +260,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     void load()
     const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, detailsKey, poolAddress, isRobinhood, Boolean(cachedCandles), version])
+  }, [chain, detailsKey, poolAddress, isRobinhood, reversePool, Boolean(cachedCandles), version])
 
   async function saveRisk(settings: Risk) {
     const result = await graphqlRequest<{ saveRisk: Risk | null }>({
