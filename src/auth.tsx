@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { confirmSignIn, confirmSignUp, fetchAuthSession, signIn, signOut as signOutUser, signUp } from 'aws-amplify/auth'
+import { confirmSignIn, confirmSignUp, fetchAuthSession, resendSignUpCode, signIn, signOut as signOutUser, signUp } from 'aws-amplify/auth'
 import { Button, Input, Label, ThemeSwitcher, type ThemePreference } from './ui'
 import { readPreference, writePreference } from './workspace'
 
@@ -67,12 +67,20 @@ function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [resendCooldown, setResendCooldown] = useState(0)
+  const [notice, setNotice] = useState('')
   const { preference, choose } = useAuthTheme()
   const codeRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (mode === 'verifyEmail' || mode === 'otp') codeRef.current?.focus()
   }, [mode])
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = setTimeout(() => setResendCooldown(value => Math.max(0, value - 1)), 1000)
+    return () => clearTimeout(timer)
+  }, [resendCooldown])
 
   const activeEmail = mode === 'verifyEmail' || mode === 'otp' ? pendingEmail : email.trim()
 
@@ -206,8 +214,64 @@ function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
     }
   }
 
+  async function resendVerification() {
+    setError('')
+    setNotice('')
+    if (busy) return
+    setBusy(true)
+    try {
+      await resendSignUpCode({ username: pendingEmail })
+      setCode('')
+      setResendCooldown(30)
+      setNotice('New code sent. Check your email.')
+    } catch (err) {
+      const name = (err as { name?: string } | null)?.name ?? ''
+      setNotice('')
+      setError(name === 'LimitExceededException' || name === 'TooManyRequestsException'
+        ? 'Too many requests. Wait a minute and try again.'
+        : 'Could not resend the code. Try again in a moment.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendSignInCode() {
+    setError('')
+    setNotice('')
+    if (busy) return
+    setBusy(true)
+    try {
+      const result = await signIn({ username: pendingEmail, password, options: { authFlowType: 'CUSTOM_WITH_SRP' } })
+      if (result.isSignedIn) {
+        await enterDashboard()
+        return
+      }
+      const step = result.nextStep?.signInStep
+      if (step === 'CONFIRM_SIGN_IN_WITH_CUSTOM_CHALLENGE') {
+        setCode('')
+        setResendCooldown(30)
+        setNotice('New sign-in code sent. Check your email.')
+      } else if (step === 'CONFIRM_SIGN_UP') {
+        setPendingEmail(pendingEmail)
+        setMode('verifyEmail')
+      } else {
+        setError('Sign-in is not complete. Please try again.')
+      }
+    } catch (err) {
+      const name = (err as { name?: string } | null)?.name ?? ''
+      setNotice('')
+      setError(name === 'LimitExceededException' || name === 'TooManyRequestsException'
+        ? 'Too many requests. Wait a minute and try again.'
+        : 'Could not resend the sign-in code. Try again in a moment.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function chooseMode(next: Screen) {
     setError('')
+    setNotice('')
+    setResendCooldown(0)
     setCode('')
     if (next === 'signIn') { resetPassword(); setMode('signIn') }
     else if (next === 'signUp') { resetPassword(); setMode('signUp') }
@@ -286,12 +350,18 @@ function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
             </Field>
             <Button type="submit" className="auth-submit" disabled={busy}>{busy ? (mode === 'verifyEmail' ? 'Verifying…' : 'Signing in…') : (mode === 'verifyEmail' ? 'Verify and continue' : 'Sign in')}</Button>
           </form>}
+          {(mode === 'verifyEmail' || mode === 'otp') && <div className="auth-resend">
+            <button type="button" onClick={mode === 'verifyEmail' ? resendVerification : resendSignInCode}
+              disabled={busy || resendCooldown > 0}>
+              {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : busy ? 'Please wait…' : mode === 'verifyEmail' ? 'Resend verification code' : 'Resend sign-in code'}
+            </button>
+          </div>}
           <div className="auth-foot">
             {mode === 'signIn' && <span>New here? <button type="button" onClick={() => chooseMode('signUp')}>Create an account</button></span>}
             {mode === 'signUp' && <span>Already have an account? <button type="button" onClick={() => chooseMode('signIn')}>Sign in</button></span>}
             {(mode === 'verifyEmail' || mode === 'otp') && <button type="button" onClick={() => chooseMode('signIn')}>Use a different email</button>}
           </div>
-          <p className="auth-note">{mode === 'verifyEmail' || mode === 'otp' ? 'Codes are sent by email and expire after 10 minutes. Never share a code with anyone.' : 'New accounts must verify their email and enter a sign-in code sent by email. The existing operator account does not use the extra code.'}</p>
+          <p className="auth-note">{notice || (mode === 'verifyEmail' || mode === 'otp' ? 'Codes are sent by email and expire after 10 minutes. Never share a code with anyone.' : 'New accounts must verify their email and enter a sign-in code sent by email. The existing operator account does not use the extra code.')}</p>
         </>
       </section>
     </div>
