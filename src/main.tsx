@@ -23,6 +23,8 @@ import {
 
 type Snapshot = {
   chainId?: number
+  manualExecution?: boolean
+  manualPools?: string[]
   mode: 'shadow' | 'live'
   stage: string
   issue: string | null
@@ -148,7 +150,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
   const workerPools = ethereumData?.pools ?? []
   const discoveredPools = publicPools?.chain === chain.id ? publicPools.rows : []
-  const monitoredPools = workerPools.filter(row => row.pool === ethereumData?.pending?.pool ||
+  const monitoredPools = workerPools.filter(row => ethereumData?.manualPools?.includes(row.pool) || row.pool === ethereumData?.pending?.pool ||
     row.pool === ethereumData?.position?.pool ||
     (!ethereumData?.position?.pool && row.name === ethereumData?.position?.name))
   const visiblePools = isRobinhood ? data?.pools ?? [] : [
@@ -373,8 +375,9 @@ function Dashboard({ signOut }: { signOut: () => void }) {
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>
         </div>
         <aside className="terminal-rail" aria-label="Execution and desk controls">
-          <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
-            wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
+          <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data && data.chainId === ({ eth: 1, elysium: 99901, robinhood: 4663 } as Record<string, number>)[chain.id] ? data.mode : 'unavailable'}
+            wallet={data?.wallet} notify={notify} chain={chain} measure={measure}
+            manualReady={Boolean(data?.manualExecution && !delayed)} manualBuyApproved={Boolean(pool && data?.manualPools?.includes(pool.pool))}/>
           {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
           <WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/>
