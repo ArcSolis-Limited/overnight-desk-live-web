@@ -1,0 +1,76 @@
+.operator-page {
+  min-height:100dvh; display:grid; place-items:center; padding:4vw;
+  color:#faf8ff; color-scheme:dark;
+  background:radial-gradient(ellipse at 8% 10%,#42207a,transparent 45%),
+    radial-gradient(ellipse at 92% 96%,#124669,transparent 43%),
+    radial-gradient(ellipse at 20% 88%,#431b41,transparent 34%),#0b0c1b;
+}
+.operator-card {
+  width:min(100%,1010px); display:grid; grid-template-columns:1fr 1.04fr;
+  padding:12px; background:#211f32d9; border:1px solid #ffffff24;
+  border-radius:28px; box-shadow:0 32px 90px #05021280; backdrop-filter:blur(25px);
+}
+.night-scene {
+  position:relative; isolation:isolate; overflow:hidden; min-height:560px; border-radius:18px;
+  background:radial-gradient(ellipse at 75% 65%,#ffc5ad,transparent 42%),linear-gradient(155deg,#201553,#7558cf 42%,#da99cb 70%,#332956);
+}
+.night-scene strong {position:absolute; top:6%; left:7%; display:flex; align-items:center; gap:10px; font-size:19px; letter-spacing:-.6px}
+.night-scene strong span {font-size:30px; transform:rotate(-25deg)}
+.night-scene:before {
+  content:""; position:absolute; inset:0 0 28%; opacity:.64;
+  background:radial-gradient(circle,#fff 1px,transparent 1.5px) 0 0/137px 107px,
+    radial-gradient(circle,#fff 0.5px,transparent 1px) 27px 10px/79px 67px;
+  mask-image:linear-gradient(transparent,#000 45%,transparent);
+}
+.night-moon {position:absolute; width:19%; aspect-ratio:1; left:64%; top:21%; border-radius:50%; background:linear-gradient(#fffbea,#ffdbdb); box-shadow:0 0 70px #fff1d385}
+.night-dune,.night-dune:before,.night-dune:after {
+  position:absolute; content:""; width:160%; height:68%; border-radius:50%; left:-60%; top:52%;
+  transform:rotate(16deg); background:linear-gradient(165deg,#a486dd,#423476 30%,#171337 60%);
+}
+.night-dune:before {left:32%; top:-4%; transform:rotate(-34deg); background:linear-gradient(170deg,#b897ef,#443170 22%,#14122b 48%)}
+.night-dune:after {left:27%; top:40%; transform:rotate(-6deg); background:linear-gradient(165deg,#594488,#151128 32%)}
+.night-crew {position:absolute; width:78%; left:11%; bottom:17%; aspect-ratio:1.6; filter:drop-shadow(0 20px 13px #08042570)}
+.night-crew>div {
+  position:absolute; bottom:0; border-radius:50% 50% 43% 44% / 45% 45% 38% 38%;
+  box-shadow:inset -11px -17px 25px #27114746,inset 5px 6px 14px #ffffff60;
+  animation:night-float 4s ease-in-out infinite;
+}
+.night-crew .violet {left:24%; width:48%; height:100%; background:radial-gradient(circle at 30% 16%,#dfc9ff,#9660ff 55%,#5437af)}
+.night-crew .peach {left:1%; width:39%; height:60%; background:radial-gradient(circle at 30% 20%,#ffdaab,#ff886b 64%); animation-delay:-2.5s}
+.night-crew .mint {right:0; width:35%; height:73%; background:radial-gradient(circle at 30% 20%,#c9fff0,#51caba 65%); animation-delay:-1.3s}
+.night-face {position:absolute; top:33%; left:34%; width:34%; display:flex; justify-content:space-between; transform:translate(var(--look,0px),var(--tilt,0px)); transition:transform .15s}
+.night-face i {width:24%; aspect-ratio:.56; background:#170f30; border-radius:99px; animation:night-blink 4.8s infinite}
+.mint i {animation-delay:-2s}
+.peach i {animation-delay:-3s}
+.asleep i {animation:none; transform:scaleY(.14)}
+@keyframes night-blink {0%,43%,47%,100% {transform:scaleY(1)} 45% {transform:scaleY(.1)}}
+@keyframes night-float {50% {transform:translateY(-10px) rotate(3deg)}}
+.operator-card form {align-self:center; padding:42px clamp(26px,5vw,72px); min-width:0; font-size:14px}
+.operator-card h1 {font-weight:550; letter-spacing:-.05em; font-size:clamp(30px,3vw,39px); line-height:1.1; margin:0}
+.operator-card p,.operator-card footer {color:#c1bdd1; margin:12px 0 30px; line-height:1.55}
+.operator-card label {display:block; margin-top:20px; font-weight:500}
+.operator-card input {display:block; width:100%; padding:14px; margin-top:8px; border-radius:10px; border:1px solid #ffffff26; background:#ffffff0c; color:white; font-weight:400}
+.operator-card input::placeholder {color:#a6a1b7}
+.operator-field {position:relative}
+.operator-field input {padding-right:50px}
+.operator-card button {background:transparent; border:0; color:#cbb8ff}
+.operator-field button {position:absolute; right:3px; top:50%; transform:translateY(-50%); display:grid; place-items:center}
+.operator-card .operator-submit {background:#bda4ff; color:#1c1233; font-weight:650; width:100%; margin-top:26px; padding:14px; border-radius:10px}
+.operator-card .operator-submit:hover:not(:disabled) {background:#d0bcff}
+.operator-submit span {margin-left:6px}
+.operator-card footer {text-align:center; margin:18px 0 0}
+.operator-card footer button {padding:4px}
+.operator-card section {color:#d4c3ff; line-height:2; overflow-wrap:anywhere}
+.operator-card summary {cursor:pointer}
+.operator-card p[role=alert] {color:#ffb9bc; margin-bottom:0}
+@media(max-width:760px) {
+  .operator-card {grid-template-columns:100%; max-width:460px}
+  .night-scene {min-height:180px}
+  .night-crew {width:45%; left:30%; bottom:7%}
+  .night-moon {width:12%; left:79%}
+  .operator-card form {padding:28px 14px 16px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .night-crew>div,.night-face i {animation:none}
+  .night-face {transform:none}
+}
