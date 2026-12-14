@@ -14,6 +14,7 @@ Parameters:
   KeyAdminArn:
     Type: String
     Default: ''
+    AllowedPattern: '^$|^arn:[a-z0-9-]+:iam::[0-9]{12}:(root|role/[A-Za-z0-9_+=,.@/-]+)$'
   EthereumRpc:
     Type: String
     Default: ''
