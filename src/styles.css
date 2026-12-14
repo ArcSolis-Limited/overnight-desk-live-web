@@ -4,6 +4,7 @@
   color-scheme: dark;
   --brand-navy: #1b365c;
   --brand-green: #05cc6f;
+  --brand-yellow: #ffd447;
   --brand-white: #ffffff;
   --brand-action-text: #0b1b30;
   --brand-action-hover: #3de08e;
@@ -22,8 +23,10 @@
   --buy-bg: #0e362d;
   --sell: #ff9ba7;
   --sell-bg: #492937;
-  --warn: #f7d394;
-  --warn-bg: #3d3328;
+  --warn: var(--brand-yellow);
+  --warn-bg: #3c3319;
+  --network-active: #45391e;
+  --network-active-text: var(--brand-yellow);
 }
 
 :root[data-theme=light] {
@@ -42,8 +45,10 @@
   --buy-bg: #dcf6e8;
   --sell: #9b2941;
   --sell-bg: #fbe8ec;
-  --warn: #774513;
-  --warn-bg: #fff3dc;
+  --warn: #745000;
+  --warn-bg: #fff3c9;
+  --network-active: var(--warn-bg);
+  --network-active-text: var(--text);
 }
 
 *{box-sizing:border-box}
@@ -65,7 +70,7 @@ button[aria-pressed=true]{background:var(--selected);border-color:var(--accent)}
 .kibo-theme{display:flex;align-items:center;gap:3px;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:2px}
 .kibo-theme button{border:0;padding:4px 8px;border-radius:6px;background:transparent;color:var(--text);transition:background-color 160ms,color 160ms,transform 160ms}
 .kibo-theme button:hover:not(:disabled){background:var(--background)}
-.kibo-theme button[aria-pressed=true],.kibo-theme button[aria-pressed=true]:hover{background:var(--brand-green);color:var(--brand-action-text)}
+.kibo-theme button[aria-pressed=true],.kibo-theme button[aria-pressed=true]:hover{background:var(--brand-yellow);color:var(--brand-action-text)}
 .terminal-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,370px);align-items:start;gap:12px}
 .terminal-market,.terminal-rail{min-width:0}
 .panel{border:1px solid var(--line);background:var(--surface);border-radius:10px;margin:0 0 10px;scroll-margin-top:12px;overflow:hidden}
@@ -158,7 +163,7 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .chain-menubar{flex:none;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--background)}
 .chain-menubar [data-slot=menubar-trigger]{border:0;background:transparent;padding:4px 7px;color:var(--muted);font-size:.74rem;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .chain-menubar [data-slot=menubar-trigger] .coin-icon{width:18px;height:18px;border-radius:5px;font-size:.5rem}
-.chain-menubar [data-slot=menubar-trigger][data-current=true]{color:var(--text);background:var(--selected)}
+.chain-menubar [data-slot=menubar-trigger][data-current=true]{color:var(--network-active-text);background:var(--network-active)}
 .chain-menubar [data-slot=menubar-trigger]:hover,.chain-menubar [data-slot=menubar-trigger][data-state=open]{color:var(--text);background:var(--hover)}
 .chain-menu{z-index:60;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;color:var(--text);box-shadow:0 8px 24px #0004}
 .chain-menu-item{padding:7px 10px;border-radius:5px;font-size:.8rem;cursor:pointer;display:flex;align-items:center;gap:7px}
@@ -262,7 +267,7 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   color: var(--muted);
   font-size: .6875rem;
 }
-.chart-segments button[aria-pressed=true] { background: var(--selected); color: var(--accent); }
+.chart-segments button[aria-pressed=true] { background: var(--brand-yellow); color: var(--brand-action-text); }
 .chart-refresh { min-inline-size: 27px; min-block-size: 28px; padding: 0 5px; font-size: 1rem; }
 .pool-chart { position: relative; flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden; }
 /* The chart engine measures its inner host. Both wrapper rows need a definite height. */
@@ -612,6 +617,8 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
     min-height: 31px;
     padding: 3px 5px;
     font-size: .75rem;
+    background: var(--network-active);
+    color: var(--network-active-text);
   }
 }
 

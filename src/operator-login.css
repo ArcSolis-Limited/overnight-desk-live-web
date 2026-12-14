@@ -21,7 +21,7 @@
     radial-gradient(circle,#fff 0.5px,transparent 1px) 27px 10px/79px 67px;
   mask-image:linear-gradient(transparent,#000 45%,transparent);
 }
-.night-moon {position:absolute; width:19%; aspect-ratio:1; left:64%; top:21%; border-radius:50%; background:linear-gradient(var(--brand-white),#cdf5e2); box-shadow:0 0 70px #c8f5e985}
+.night-moon {position:absolute; width:19%; aspect-ratio:1; left:64%; top:21%; border-radius:50%; background:linear-gradient(var(--brand-white),var(--brand-yellow)); box-shadow:0 0 70px #ffd44760}
 .night-dune,.night-dune:before,.night-dune:after {
   position:absolute; content:""; width:160%; height:68%; border-radius:50%; left:-60%; top:52%;
   transform:rotate(16deg); background:linear-gradient(165deg,#5a9598,#284d70 30%,#101f35 60%);
