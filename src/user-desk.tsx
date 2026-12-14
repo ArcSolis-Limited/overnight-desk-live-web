@@ -15,7 +15,7 @@ const networks = [
 const sections = ['Wallets', 'Risk', 'Positions', 'Orders', 'Transactions'] as const
 type Section = typeof sections[number]
 type DeskRow = Record<string, string | number | boolean | null> & { recordId: string }
-type Page = { records: DeskRow[]; cursor?: string; signerProvisioning: boolean }
+type Page = { records: DeskRow[]; cursor?: string }
 
 async function request<T>(query?: URLSearchParams, action?: object, signal?: AbortSignal): Promise<T> {
   if (!endpoint) throw new Error('Your personal desk is not configured in this environment.')
@@ -44,8 +44,18 @@ const fields: Record<Section, [string, string][]> = {
 function cell(field: string, value: unknown) {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value !== 'string' && typeof value !== 'number') return '—'
+  if (field === 'state' && value === 'inactive') return 'Ready for delegation'
+  if (field === 'kind') return value === 'delegation-signer' ? 'KMS delegation signer' : 'Verified owner wallet'
   if (field.endsWith('At') && typeof value === 'string') return new Date(value).toLocaleString()
   return value
+}
+
+export async function initializeDeskSigners() {
+  if (!endpoint) return
+  const result = await request<{ signers: { state: string }[] }>(undefined, { action: 'initialize-signers' })
+  if (result.signers.some(signer => signer.state === 'retry')) {
+    await request(undefined, { action: 'initialize-signers' })
+  }
 }
 
 export function UserDesk({ signOut, operator }: { signOut: () => void; operator: boolean }) {
@@ -61,7 +71,6 @@ export function UserDesk({ signOut, operator }: { signOut: () => void; operator:
   const [selectedAddress, setSelectedAddress] = useState('')
   const chainWallets = wallets.filter(row => row.kind === 'connected-owner' && row.chainId === network.id)
   const address = chainWallets.find(row => row.address === selectedAddress)?.address ?? chainWallets[0]?.address
-  const signer = wallets.find(row => row.kind === 'delegation-signer' && row.chainId === network.id)
 
   useEffect(() => {
     const abort = new AbortController()
@@ -156,10 +165,7 @@ export function UserDesk({ signOut, operator }: { signOut: () => void; operator:
       <h2>{section}</h2>
       {section === 'Wallets' && <div className="user-desk-actions">
         <button disabled={busy || !endpoint} onClick={() => void run(linkWallet, 'Wallet ownership verified.')}>Verify wallet ownership</button>
-        {page?.signerProvisioning && address && !signer && <button disabled={busy} onClick={() => void run(async () => {
-          await request(undefined, { action: 'prepare-signer', chainId: network.id, address })
-        }, 'Inactive delegation signer requested.')}>Prepare inactive signer</button>}
-        <small>Automation is disabled. Your wallet signs transfers and retains custody of your funds.</small>
+        <small>Delegation signers are prepared automatically. Your wallet retains control of your funds.</small>
       </div>}
       {(section === 'Orders' || section === 'Transactions') && <label>Verified wallet <select value={String(address ?? '')}
         disabled={busy || !address} onChange={event => setSelectedAddress(event.target.value)}>

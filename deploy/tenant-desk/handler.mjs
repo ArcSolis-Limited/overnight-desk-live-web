@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createPublicClient, getAddress, http, isAddress, isHash, verifyMessage } from 'viem'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
-import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminListGroupsForUserCommand } from '@aws-sdk/client-cognito-identity-provider'
+import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminListGroupsForUserCommand, ListUsersCommand } from '@aws-sdk/client-cognito-identity-provider'
 import { KMSClient, CreateKeyCommand, GetPublicKeyCommand } from '@aws-sdk/client-kms'
 import { createPublicKey } from 'node:crypto'
 import { bytesToHex, keccak256 } from 'viem'
@@ -132,6 +132,16 @@ const services = {
   async account(username) {
     return cognito.send(new AdminGetUserCommand({ UserPoolId: process.env.POOL_ID, Username: username }))
   },
+  async listAccounts(cursor) {
+    const page = await cognito.send(new ListUsersCommand({ UserPoolId: process.env.POOL_ID, Limit: 30, PaginationToken: cursor }))
+    return {
+      users: (page.Users ?? []).map(account => ({
+        id: account.Username, email: account.Attributes?.find(field => field.Name === 'email')?.Value,
+        enabled: account.Enabled, status: account.UserStatus, createdAt: account.UserCreateDate?.toISOString(),
+      })),
+      cursor: page.PaginationToken,
+    }
+  },
   async isAdmin(username) {
     let NextToken
     do {
@@ -174,15 +184,44 @@ const services = {
       Tags: [{ TagKey: 'OvernightDeskTenant', TagValue: process.env.TABLE_NAME },
         { TagKey: 'DeskOwner', TagValue: owner }, { TagKey: 'DeskChain', TagValue: String(chainId) }],
     }))
-    const id = key.KeyMetadata.KeyId
-    const pub = await kms.send(new GetPublicKeyCommand({ KeyId: id }))
+    return key.KeyMetadata.KeyId
+  },
+  async signerAddress(keyId) {
+    const pub = await kms.send(new GetPublicKeyCommand({ KeyId: keyId }))
     const jwk = createPublicKey({ key: Buffer.from(pub.PublicKey), format: 'der', type: 'spki' }).export({ format: 'jwk' })
     const point = Buffer.concat([Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')])
-    return { keyId: id, address: getAddress('0x' + keccak256(bytesToHex(point)).slice(-40)) }
+    return getAddress('0x' + keccak256(bytesToHex(point)).slice(-40))
   },
 }
 
 export function buildHandlers(data = store, adapters = services) {
+  async function ensureSigner(owner, chainId) {
+    const recordId = 'wallets#signer#' + chainId
+    const current = await data.get(owner, recordId)
+    if (current?.state === 'inactive') return { chainId, state: 'inactive' }
+    const record = current ?? { chainId, state: 'provisioning', kind: 'delegation-signer', createdAt: now() }
+    let keyId = current?.keyId
+    if (!current) {
+      try { await data.write(owner, recordId, record, newRecord) }
+      catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return { chainId, state: 'provisioning' }
+        throw error
+      }
+      // Reserve first. A failed or ambiguous CreateKey call must never create duplicates.
+      try { keyId = await adapters.createSigner(owner, chainId) }
+      catch (error) {
+        console.error('Delegation key creation failed', { owner, chainId, name: error.name })
+        await data.write(owner, recordId, { ...record, state: 'needs-review' })
+        return { chainId, state: 'needs-review' }
+      }
+      await data.write(owner, recordId, { ...record, keyId })
+    }
+    if (!keyId) return { chainId, state: record.state }
+    const signerAddress = await adapters.signerAddress(keyId)
+    await data.write(owner, recordId, { ...record, keyId, signerAddress, state: 'inactive' })
+    return { chainId, state: 'inactive' }
+  }
+
   const user = request(async (event, actor) => {
     const owner = actor.sub
     const account = await adapters.account(actor.username)
@@ -196,6 +235,17 @@ export function buildHandlers(data = store, adapters = services) {
     }
     if (event.routeKey !== 'POST /desk') throw new RequestError(405, 'Method unavailable.')
     const input = bodyOf(event)
+    if (input.action === 'initialize-signers') {
+      if (process.env.PROVISION_SIGNERS !== 'true') return { signers: [] }
+      const results = await Promise.allSettled([...chains].map(chainId => ensureSigner(owner, chainId)))
+      const signers = results.map((result, index) => {
+        if (result.status === 'fulfilled') return result.value
+        const chainId = [...chains][index]
+        console.error('Delegation signer setup interrupted', { owner, chainId, name: result.reason?.name })
+        return { chainId, state: 'retry' }
+      })
+      return { signers }
+    }
     const chainId = chainOf(input.chainId)
 
     if (input.action === 'save-risk') {
@@ -247,26 +297,19 @@ export function buildHandlers(data = store, adapters = services) {
       await data.write(owner, 'transactions#' + chainId + '#' + hash, { ...tx, chainId, address, hash, recordedAt: now() })
       return { state: tx.state }
     }
-    if (input.action === 'prepare-signer') {
-      if (process.env.PROVISION_SIGNERS !== 'true') throw new RequestError(403, 'Signer provisioning is unavailable.')
-      const signerId = 'wallets#signer#' + chainId
-      const existing = await data.get(owner, signerId)
-      if (existing) return { state: existing.state, signerAddress: existing.signerAddress }
-      // Reserve before calling KMS. An ambiguous KMS result requires reconciliation before retrying.
-      await data.write(owner, signerId, { chainId, address, state: 'provisioning', kind: 'delegation-signer' }, newRecord)
-      const signer = await adapters.createSigner(owner, chainId)
-      await data.write(owner, signerId, { chainId, address, signerAddress: signer.address, keyId: signer.keyId,
-        state: 'inactive', kind: 'delegation-signer', createdAt: now() })
-      return { state: 'inactive', signerAddress: signer.address }
-    }
     throw new RequestError(400, 'Unknown action.')
   })
 
   const admin = request(async (event, actor) => {
-    if (event.routeKey !== 'GET /admin/desk') throw new RequestError(405, 'Method unavailable.')
+    if (!['GET /admin/desk', 'GET /admin/accounts'].includes(event.routeKey)) throw new RequestError(405, 'Method unavailable.')
     const account = await adapters.account(actor.username)
     if (!account.Enabled || account.UserAttributes?.find(item => item.Name === 'sub')?.Value !== actor.sub ||
         !await adapters.isAdmin(actor.username)) throw new RequestError(403, 'Administrator access required.')
+    if (event.routeKey === 'GET /admin/accounts') {
+      const cursor = event.queryStringParameters?.cursor
+      requireValue(cursor === undefined || (typeof cursor === 'string' && cursor.length < 4096), 'Invalid page cursor.')
+      return adapters.listAccounts(cursor)
+    }
     const username = event.queryStringParameters?.user
     requireValue(typeof username === 'string' && username.length > 0 && username.length <= 128, 'Invalid account.')
     const { section, cursor } = sectionOf(event)

@@ -1,4 +1,4 @@
-import { UserDesk } from './user-desk'
+import { initializeDeskSigners, UserDesk } from './user-desk'
 import { NotificationMenu, Notifications, clearNotificationHistory, useNotifications } from './notifications'
 import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
 import { useGroupRef } from 'react-resizable-panels'
@@ -452,7 +452,14 @@ function SignedInDesk({ signOut }: { signOut: () => void }) {
       const token = session.tokens?.accessToken
       if (!token) { setError('Sign in again to continue.'); return }
       const groups = token.payload['cognito:groups']
-      setOperator(Array.isArray(groups) && groups.includes('SuperUsers'))
+      const isOperator = Array.isArray(groups) && groups.includes('SuperUsers')
+      if (isOperator || !import.meta.env.VITE_DESK_TENANT_URL) {
+        setOperator(isOperator)
+        return
+      }
+      void initializeDeskSigners().catch(() => {
+        // The desk remains available. A later sign-in retries recoverable provisioning.
+      }).finally(() => { if (active) setOperator(false) })
     }).catch(() => { if (active) setError('Unable to verify your session.') })
     return () => { active = false }
   }, [])

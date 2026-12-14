@@ -113,7 +113,7 @@ Resources:
             Statement:
               - {Effect: Allow, Action: 'dynamodb:Query', Resource: !GetAtt DeskRecords.Arn}
               - Effect: Allow
-                Action: [cognito-idp:AdminGetUser, cognito-idp:AdminListGroupsForUser]
+                Action: [cognito-idp:AdminGetUser, cognito-idp:AdminListGroupsForUser, cognito-idp:ListUsers]
                 Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${PoolId}
   UserHandler:
     Type: AWS::Lambda::Function
@@ -214,6 +214,14 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref Auth
       Target: !Sub integrations/${AdminIntegration}
+  ListAdminAccounts:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /admin/accounts
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Auth
+      Target: !Sub integrations/${AdminIntegration}
   InvokeUser:
     Type: AWS::Lambda::Permission
     Properties:
@@ -228,6 +236,13 @@ Resources:
       FunctionName: !Ref AdminHandler
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/admin/desk
+  InvokeAdminAccounts:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AdminHandler
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/admin/accounts
 Outputs:
   Endpoint:
     Value: !GetAtt Api.ApiEndpoint

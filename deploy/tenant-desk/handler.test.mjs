@@ -42,7 +42,8 @@ test('two tenants and an administrator have distinct access', async () => {
     },
     async isAdmin(username) { return username === 'admin' },
     async confirmTransaction() { return { from: accounts.alice.address, valueWei: '2', state: 'confirmed' } },
-    async createSigner() { created++; return { address: accounts.bob.address, keyId: 'private-internal-id' } }
+    async createSigner(owner, chainId) { created++; return 'private-internal-id-' + owner + '-' + chainId },
+    async signerAddress() { return accounts.bob.address }
   }
   const { admin, user } = buildHandlers(store, adapters)
   function event(username, routeKey, query, input) {
@@ -74,22 +75,24 @@ test('two tenants and an administrator have distinct access', async () => {
   assert.equal((await post('bob', { action:'record-transaction', address:accounts.bob.address, hash })).statusCode,403)
   assert.equal((await post('alice', { action:'record-transaction', address:accounts.alice.address, hash })).statusCode,200)
   assert.equal(JSON.parse((await read('bob','transactions')).body).records.length,0)
-  const signer = { action: 'prepare-signer', address: accounts.alice.address }
-  assert.equal((await post('alice', signer)).statusCode,403)
+  const init = { action: 'initialize-signers', owner: bob }
+  assert.deepEqual(JSON.parse((await post('alice', init)).body).signers, [])
   process.env.PROVISION_SIGNERS = 'true'
-  assert.equal((await post('bob', signer)).statusCode,403)
-  assert.equal((await post('alice', signer)).statusCode,200)
-  assert.equal((await post('alice', signer)).statusCode,200)
-  assert.equal(created,1)
+  const simultaneous = await Promise.all([post('alice', init), post('alice', init)])
+  assert.ok(simultaneous.every(response => response.statusCode === 200))
+  assert.equal(created,3)
+  assert.ok(JSON.parse((await post('alice', init)).body).signers.every(signer => signer.state === 'inactive'))
+  assert.equal(created,3)
+  assert.equal(JSON.parse((await read('bob','wallets')).body).records.length,1)
   assert.equal((await admin(event('admin','POST /admin/desk',{user:'alice'},{action:'withdraw'}))).statusCode,405)
   const priorLookups = targetLookups
   assert.equal((await admin(event('alice','GET /admin/desk',{user:'bob'}))).statusCode,403)
   assert.equal(targetLookups,priorLookups)
   const detail = await admin(event('admin','GET /admin/desk',{user:'alice',section:'wallets'}))
   assert.equal(detail.statusCode,200)
-  assert.equal(JSON.parse(detail.body).records.length,2)
+  assert.equal(JSON.parse(detail.body).records.length,4)
   assert.ok(!detail.body.includes('private-internal-id'))
-  assert.ok(JSON.parse(detail.body).records.every(record => record.address === accounts.alice.address))
+  assert.ok(JSON.parse(detail.body).records.every(record => record.address === undefined || record.address === accounts.alice.address))
   await store.write(alice, 'positions#demo', { token: 'asset-a' })
   assert.equal(JSON.parse((await read('alice','positions')).body).records[0].token,'asset-a')
   assert.deepEqual(JSON.parse((await read('bob','positions')).body).records,[])
