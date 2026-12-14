@@ -345,14 +345,14 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
-      <button onClick={signOut}>Sign out</button>
-      <ThemeSwitcher value={preference} onChange={choose}/>
       <AlertBell enabled={toastsEnabled} toggle={() => {
         const enabled = !toastsEnabled
         setToastsEnabled(enabled); writePreference(toastKey, enabled ? 'on' : 'off')
         if (!enabled) setToasts([])
         else setToasts([{ id: ++nextToastId.current, text: 'Toast notifications turned on' }])
       }}/>
+      <ThemeSwitcher value={preference} onChange={choose}/>
+      <button onClick={signOut}>Sign out</button>
     </div></div></header>
     <main className="desk-scroll"><div className="shell">
       {error && <p className="notice" role="status">{error}</p>}
