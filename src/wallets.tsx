@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { BaseError, createWalletClient, custom, formatEther, isAddress, parseEther, publicActions, type Address } from 'viem'
+import { NotificationMenu, useNotifications } from './notifications'
+import { chains } from './markets'
+import { useEffect, useRef, useState } from 'react'
+import { BaseError, createWalletClient, custom, formatEther, isAddress, parseEther, publicActions, TransactionReceiptNotFoundError, UserRejectedRequestError, type Address, type Hash } from 'viem'
 import './wallets.css'
 
 const networks = [
@@ -17,6 +19,13 @@ function wallet() {
 }
 
 export function Wallets({ signOut }: { signOut: () => void }) {
+  const { notify } = useNotifications()
+  const lifetime = useRef<AbortController>()
+  useEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => controller.abort()
+  }, [])
   const [network, setNetwork] = useState(networks[0])
   const [address, setAddress] = useState<Address>()
   const [balance, setBalance] = useState<bigint>()
@@ -25,7 +34,7 @@ export function Wallets({ signOut }: { signOut: () => void }) {
   const [review, setReview] = useState<Transfer>()
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
-  const [history, setHistory] = useState<{ hash: string; network: string }[]>([])
+  const [history, setHistory] = useState<{ hash: Hash; network: string; state: string }[]>([])
   const [tab, setTab] = useState<'transfer' | 'history'>('transfer')
 
   async function run(action: () => Promise<void>) {
@@ -34,7 +43,12 @@ export function Wallets({ signOut }: { signOut: () => void }) {
     try {
       await action()
     } catch (error) {
-      setStatus(error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : 'Wallet request failed.')
+      const declined = error instanceof BaseError && error.walk(cause => cause instanceof UserRejectedRequestError) instanceof UserRejectedRequestError
+      const message = declined ? 'Wallet request declined.' :
+        error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : 'Wallet request failed.'
+      setStatus(message)
+      notify('wallet', message, { kind: declined ? 'info' : 'error' })
+      if (declined) setReview(undefined)
     } finally {
       setBusy(false)
     }
@@ -44,11 +58,14 @@ export function Wallets({ signOut }: { signOut: () => void }) {
     const client = wallet()
     const [account] = await client.requestAddresses()
     if (!account) throw new Error('Select an account in your wallet.')
-    if (await client.getChainId() !== network.id) await client.switchChain({ id: network.id })
+    const changedNetwork = await client.getChainId() !== network.id
+    if (changedNetwork) await client.switchChain({ id: network.id })
     const value = await client.getBalance({ address: account })
     if (await client.getChainId() !== network.id) throw new Error('The wallet network changed. Connect again.')
     setAddress(account)
     setBalance(value)
+    notify('wallet', changedNetwork ? 'Wallet switched to ' + network.name :
+      address ? 'Wallet balance refreshed' : 'Wallet connected to ' + network.name, { kind: 'success' })
   }
 
   function prepare() {
@@ -61,6 +78,7 @@ export function Wallets({ signOut }: { signOut: () => void }) {
   }
 
   async function send(transfer: Transfer) {
+    const signal = lifetime.current?.signal
     const client = wallet()
     const [account] = await client.getAddresses()
     if (account?.toLowerCase() !== transfer.from.toLowerCase() || await client.getChainId() !== transfer.chain) {
@@ -71,16 +89,49 @@ export function Wallets({ signOut }: { signOut: () => void }) {
       chainId: `0x${transfer.chain.toString(16)}`, from: transfer.from, to: transfer.to,
       value: `0x${transfer.value.toString(16)}`,
     }] })
-    setHistory(previous => [{ hash, network: network.name }, ...previous])
+    if (signal?.aborted) return
+    setHistory(previous => [{ hash, network: network.name, state: 'Submitted' }, ...previous])
     setAmount('')
     setBalance(undefined)
     setReview(undefined)
-    setStatus('Submitted to your wallet network. Check your wallet for confirmation.')
+    setStatus('Transfer submitted. Follow its status in transfer history.')
+    const explorer = chains.find(chain => chain.label === network.name)?.explorer
+    const action = explorer ? { label: 'View transaction', onClick: () =>
+      window.open(explorer + '/tx/' + hash, '_blank', 'noopener,noreferrer') } : undefined
+    notify('wallet', 'Transfer submitted', { id: hash, kind: 'loading', persistent: true,
+      description: 'Waiting for confirmation on ' + network.name + '.', action })
+
+    async function track() {
+      const deadline = Date.now() + 180_000
+      let receipt
+      while (!signal?.aborted && Date.now() < deadline) {
+        try {
+          if (await client.getChainId() !== transfer.chain) break
+          const result = await client.getTransactionReceipt({ hash })
+          if (await client.getChainId() !== transfer.chain) break
+          receipt = result
+          break
+        } catch (error) {
+          if (!(error instanceof TransactionReceiptNotFoundError)) break
+        }
+        await new Promise(resolve => setTimeout(resolve, 4_000))
+      }
+      if (signal?.aborted) return
+      const state = receipt?.status === 'success' ? 'Confirmed' : receipt ? 'Reverted' : 'Unconfirmed'
+      const message = state === 'Confirmed' ? 'Transfer confirmed' :
+        state === 'Reverted' ? 'Transfer reverted' : 'Transfer confirmation unavailable'
+      setHistory(previous => previous.map(item => item.hash === hash ? { ...item, state } : item))
+      notify('wallet', message, { id: hash, description: state === 'Unconfirmed'
+        ? 'Check the transaction in your wallet or the block explorer.' : network.name + ' · ' + hash,
+        kind: state === 'Confirmed' ? 'success' : state === 'Reverted' ? 'error' : 'info',
+        persistent: state === 'Reverted', history: true, action })
+    }
+    void track()
   }
 
   return <main className="shell wallet-page">
     <header className="wallet-nav">
-      <a href="/">← Trading desk</a><button type="button" onClick={signOut}>Sign out</button>
+      <a href="/">← Trading desk</a><NotificationMenu/><button type="button" onClick={signOut}>Sign out</button>
     </header>
     <div className="wallet-title"><h1>Wallets</h1><button type="button" onClick={() => setTab(tab === 'history' ? 'transfer' : 'history')}>{tab === 'history' ? 'Transfer' : 'History'}</button></div>
     <div className="wallet-grid">
@@ -97,12 +148,12 @@ export function Wallets({ signOut }: { signOut: () => void }) {
           <div><small>Native balance</small><div>{balance === undefined ? '—' : `${formatEther(balance)} ${network.currency}`}</div></div>
         </div>
         <button className="wallet-primary" type="button" disabled={busy} onClick={() => void run(connect)}>{address ? 'Refresh account' : 'Connect wallet'}</button>
-        {address && <button type="button" disabled={busy} onClick={() => void run(async () => { await navigator.clipboard.writeText(address); setStatus('Address copied.') })}>Copy address</button>}
+        {address && <button type="button" disabled={busy} onClick={() => void run(async () => { await navigator.clipboard.writeText(address); setStatus('Address copied.'); notify('wallet', 'Address copied', { kind: 'success' }) })}>Copy address</button>}
       </section>
       <section className="wallet-panel" aria-label={tab === 'history' ? 'Transfer history' : 'Wallet transfer'}>
         {tab === 'history' ? <>
           <h2>Transfers this session</h2>
-          {history.length ? <ul>{history.map(item => <li key={item.hash}>{item.network} · Submitted<br/><code>{item.hash}</code></li>)}</ul> : <p>No transfers submitted.</p>}
+          {history.length ? <ul>{history.map(item => <li key={item.hash}>{item.network} · {item.state}<br/><code>{item.hash}</code></li>)}</ul> : <p>No transfers submitted.</p>}
         </> : <>
           <h2>Send {network.currency}</h2>
           <form onSubmit={event => { event.preventDefault(); void run(async () => prepare()) }}>

@@ -1,3 +1,4 @@
+import { useNotifications } from './notifications'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Group, Panel, Separator, type GroupImperativeHandle, type Layout } from 'react-resizable-panels'
 import { Button } from './ui'
@@ -69,7 +70,9 @@ function loadPalette(theme: string): Palette {
 }
 
 export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'; resetLayout: () => void }) {
+  const { notify } = useNotifications()
   const dialog = useRef<HTMLDialogElement>(null)
+  const resets = useRef(new Set<string>())
   const [palette, setPalette] = useState<Palette>(() => loadPalette(theme))
   const [base, setBase] = useState<Palette>({})
   useEffect(() => {
@@ -98,7 +101,12 @@ export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'
 
   return <>
     <Button type="button" className="desk-theme-launch" aria-label="Customize colors" onClick={open}>Colors</Button>
-    <dialog ref={dialog} className="desk-theme-dialog" aria-labelledby="desk-theme-title">
+    <dialog ref={dialog} className="desk-theme-dialog" aria-labelledby="desk-theme-title" onClose={() => {
+      if (resets.current.size) {
+        notify('settings', 'Default ' + [...resets.current].join(' and ') + ' restored', { kind: 'success' })
+        resets.current.clear()
+      }
+    }}>
       <header><h2 id="desk-theme-title">Customize colors</h2>
         <Button type="button" onClick={() => dialog.current?.close()}>Done</Button></header>
       <p>Changes apply immediately and are saved for the {theme} theme on this browser.</p>
@@ -106,8 +114,8 @@ export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'
         <label key={key}>{label}<input type="color" value={palette[key] ?? base[key] ?? '#000000'}
           onChange={event => update({ ...palette, [key]: event.target.value })}/></label>
       )}</div>
-      <Button type="button" onClick={() => update({})}>Reset colors</Button>
-      <Button type="button" onClick={resetLayout}>Reset pane sizes</Button>
+      <Button type="button" onClick={() => { update({}); resets.current.add('colors') }}>Reset colors</Button>
+      <Button type="button" onClick={() => { resetLayout(); resets.current.add('pane sizes') }}>Reset pane sizes</Button>
     </dialog>
   </>
 }
