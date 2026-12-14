@@ -63,9 +63,9 @@ function usePortfolio(wallet: string | undefined, position: Position | null) {
   return quote && quote.address === address && quote.positionPool === positionPool ? quote.value : undefined
 }
 
-export function DeskFooter({ wallet, position, walletOpen, walletButton, openWallet, status, telemetry }: {
+export function DeskFooter({ wallet, position, walletOpen, walletButton, openWallet, status, telemetry, appearance }: {
   wallet?: string; position: Position | null; walletOpen: boolean
-  status: string; telemetry: ReactNode
+  status: string; telemetry: ReactNode; appearance: ReactNode
   walletButton: RefObject<HTMLButtonElement>; openWallet: () => void
 }) {
   const quote = usePortfolio(wallet, position)
@@ -86,6 +86,7 @@ export function DeskFooter({ wallet, position, walletOpen, walletButton, openWal
         </svg>
         Wallets
       </Button>
+      {appearance}
       <div className="footer-health">
         {telemetry}
         <span className={'pill ' + (status === 'running' ? 'good' : '')} role="status">{status}</span>

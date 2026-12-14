@@ -1,3 +1,5 @@
+import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
+import { useGroupRef } from 'react-resizable-panels'
 import { Amplify } from 'aws-amplify'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { OperatorLogin } from './operator-login'
@@ -112,6 +114,8 @@ function Brand() {
 
 function Dashboard({ signOut }: { signOut: () => void }) {
   const { theme, preference, choose } = useTheme()
+  const columnGroup = useGroupRef()
+  const rowGroup = useGroupRef()
   const lockWallet = useRef<() => Promise<void>>()
   const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
   const [walletOpen, setWalletOpen] = useState(() => readPreference(walletPanelKey) === 'open')
@@ -354,34 +358,28 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       <ThemeSwitcher value={preference} onChange={choose}/>
       <button onClick={signOut}>Sign out</button>
     </div></div></header>
-    <main className="desk-scroll"><div className="shell">
+    <main className="desk-scroll desk-workspace"><div className="desk-workspace-inner">
       {error && <p className="notice" role="status">{error}</p>}
       {data?.issue && <p className="notice" role="status">{data.issue}</p>}
       {needsPublicPools && publicPools?.chain === chain.id && publicPools.failed &&
         <p className="notice" role="status">{chain.label} pool feed unavailable.{visiblePools.length > 0 && ' Showing the last available pools.'}</p>}
-      <div className="terminal-grid">
-        <div className="terminal-market">
-          <PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
+      <DeskPanes columnGroup={columnGroup} rowGroup={rowGroup} chart={<PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
             selected={pool?.pool ?? selectedPool} choose={setSelectedPool}
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
-            chain={chain} refresh={() => refresh(v => v + 1)}/>
-          <TradePanel pool={pool} pools={visiblePools} market={(pool && marketSnapshot?.tradeData?.[pool.pool]) ?? currentDetails?.trades}
+            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel pool={pool} pools={visiblePools} market={(pool && marketSnapshot?.tradeData?.[pool.pool]) ?? currentDetails?.trades}
             position={position} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
-            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>
-        </div>
-        <aside className="terminal-rail" aria-label="Execution and desk controls">
+            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={<>
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
             wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
           {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
           <WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/>
-        </aside>
-      </div>
+        </>}/>
     </div></main>
     <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
-      status={status} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={status} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
     <WalletFloat theme={theme} registerLock={registerWalletLock}
