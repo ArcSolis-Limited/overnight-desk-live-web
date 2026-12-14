@@ -123,14 +123,16 @@ async function fetchDexImage(chainId: string, pool: string, signal: AbortSignal)
   return undefined
 }
 
-export async function fetchPools(chain: Chain, signal: AbortSignal, address?: string): Promise<Pool[]> {
-  const recent = chain.id === 'eth' && !address
-  const path = address ? 'pools/' + encodeURIComponent(address) : recent ? 'new_pools' : 'trending_pools'
-  const body = await readMarket(chain.id + '/' + path + '?include=base_token', signal)
+type PoolFeed = { data?: PoolResponse | PoolResponse[]; included?: { id: string; attributes: Record<string, unknown> }[] }
+
+// The worker also publishes this Robinhood v4 pool as a manual-only route.
+const manualRobinhoodPool = '0xa791e5169faf703c0b63fd9552c33ec1128a773a00f5dc33a640da62a022cd35'
+
+function readPools(body: PoolFeed): Pool[] {
   const includes = new Map<string, Record<string, unknown>>(
     (Array.isArray(body.included) ? body.included : []).map((entry: { id: string; attributes: Record<string, unknown> }) => [entry.id, entry.attributes])
   )
-  const rows: Pool[] = (Array.isArray(body.data) ? body.data : [body.data]).flatMap((row: PoolResponse | null) => {
+  return (Array.isArray(body.data) ? body.data : [body.data]).flatMap(row => {
     const a = row?.attributes
     const token = includes.get(row?.relationships?.base_token?.data?.id ?? '')
     const price = positive(a?.base_token_price_usd)
@@ -140,10 +142,30 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
       symbol: typeof token?.symbol === 'string' ? token.symbol.slice(0, 16) : undefined,
       image: imageURL(token?.image_url), createdAt: a.pool_created_at, buys: a.transactions?.m5?.buys, sells: a.transactions?.m5?.sells }]
   })
-  if (recent) rows.sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
-  return Promise.all(rows.slice(0, 12).map(async (pool, index) => pool.image || index > 0
-    ? pool
-    : { ...pool, image: await fetchDexImage(chain.id, pool.pool, signal) }))
+}
+
+export async function fetchPools(chain: Chain, signal: AbortSignal, address?: string): Promise<Pool[]> {
+  const recent = chain.id === 'eth' && !address
+  const prefix = chain.id + '/'
+  const candidates = address ? ['pools/' + encodeURIComponent(address)] :
+    recent ? ['new_pools', 'pools'] : chain.id === 'robinhood' ? ['trending_pools', 'pools'] : ['trending_pools']
+  let rows: Pool[] = []
+  for (const [index, path] of candidates.entries()) {
+    try {
+      rows = readPools(await readMarket(prefix + path + '?include=base_token', signal))
+    } catch (error) {
+      signal.throwIfAborted()
+      if (index === candidates.length - 1) throw error
+      continue
+    }
+    if (chain.id === 'robinhood' && !address) rows = rows.filter(row => row.pool !== manualRobinhoodPool)
+    if (!rows.length) continue
+    if (recent && index === 0) rows.sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
+    break
+  }
+  if (!address) return rows.slice(0, 12)
+  const [pool] = rows
+  return pool && !pool.image ? [{ ...pool, image: await fetchDexImage(chain.id, pool.pool, signal) }] : rows
 }
 
 export async function fetchPoolDetails(chain: Chain, pool: string, signal: AbortSignal) {

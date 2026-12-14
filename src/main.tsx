@@ -146,29 +146,29 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
   const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
+  const robinhoodData = isRobinhood && (data?.chainId === 4663 || data?.chainId === undefined) ? data : null
+  const marketSnapshot = robinhoodData ?? ethereumData
   // The worker can still include manual-only markets in its regular snapshot.
   const scannedPools = useMemo(() => (data?.pools ?? []).filter(row => row.stage !== 'Manual route'), [data?.pools])
   const workerPools = ethereumData ? scannedPools : []
+  const robinhoodPools = robinhoodData ? scannedPools : []
+  const needsPublicPools = !isRobinhood || robinhoodPools.length === 0
   const discoveredPools = publicPools?.chain === chain.id ? publicPools.rows : []
   const monitoredPools = workerPools.filter(row => row.pool === ethereumData?.pending?.pool ||
     row.pool === ethereumData?.position?.pool ||
     (!ethereumData?.position?.pool && row.name === ethereumData?.position?.name))
-  const visiblePools = isRobinhood ? scannedPools : [
+  const visiblePools = isRobinhood ? (robinhoodPools.length ? robinhoodPools : discoveredPools) :
+    chain.id === 'eth' && !discoveredPools.length ? workerPools : [
     ...monitoredPools.filter(row => !discoveredPools.some(pool => pool.pool === row.pool)),
     ...discoveredPools.map(row => {
       const worker = workerPools.find(pool => pool.pool === row.pool)
       return worker ? { ...row, stage: worker.stage, feeBps: worker.feeBps, tickSpacing: worker.tickSpacing } : row
     })
   ]
-  const basePool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
-  const preferredPool = scannedPools.find(row => /discovered/i.test(row.stage ?? '')) ?? scannedPools[scannedPools.length - 1]
-  useEffect(() => {
-    if (!isRobinhood || !preferredPool) return
-    setSelectedPool(current => {
-      if (current && scannedPools.some(row => row.pool === current)) return current
-      return preferredPool.pool
-    })
-  }, [isRobinhood, preferredPool?.pool, scannedPools])
+  const preferredPool = isRobinhood && robinhoodPools.length
+    ? robinhoodPools.find(row => /discovered/i.test(row.stage ?? '')) ?? robinhoodPools[robinhoodPools.length - 1]
+    : visiblePools[0]
+  const basePool = visiblePools.find(row => row.pool === selectedPool) ?? preferredPool
   const pool = basePool && metadata?.pool === basePool.pool && isRobinhood
     ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
     : basePool
@@ -176,7 +176,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const detailsKey = chain.id + ':' + poolAddress
   const activity = isRobinhood ? data?.activity ?? [] : []
   const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
-  const workerCandles = poolAddress ? data?.chartData?.[poolAddress] : undefined
+  const workerCandles = poolAddress ? marketSnapshot?.chartData?.[poolAddress] : undefined
   const cachedCandles = workerCandles?.candles.length && Date.now() - Date.parse(workerCandles.checkedAt) < 180_000
     ? workerCandles : undefined
   const displayCandles = cachedCandles ?? currentDetails?.candles ?? workerCandles
@@ -214,11 +214,12 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   }, [version, workerKey])
 
   useEffect(() => {
-    if (isRobinhood) return
+    if (!needsPublicPools) return
     const controller = new AbortController()
     async function load() {
       try {
         const rows = await fetchPools(chain, controller.signal)
+        if (!rows.length) throw new Error('No pools returned')
         if (!controller.signal.aborted) setPublicPools({ chain: chain.id, rows })
       } catch {
         if (!controller.signal.aborted) setPublicPools(previous => ({
@@ -229,18 +230,17 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     void load()
     const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, isRobinhood, version])
+  }, [chain, needsPublicPools, version])
 
   useEffect(() => {
     if (!poolAddress) return
     const controller = new AbortController()
     const address = poolAddress
     async function load() {
-      if (isRobinhood) {
-        try {
-          const [found] = await fetchPools(chain, controller.signal, address)
-          if (!controller.signal.aborted) setMetadata(found)
-        } catch { /* Keep the last metadata on provider errors. */ }
+      if (isRobinhood && !needsPublicPools) {
+        void fetchPools(chain, controller.signal, address).then(([found]) => {
+          if (!controller.signal.aborted && found) setMetadata(found)
+        }).catch(() => { /* Keep the last metadata on provider errors. */ })
       }
       if (cachedCandles) return
       const details = await fetchPoolDetails(chain, address, controller.signal)
@@ -255,7 +255,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     void load()
     const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, detailsKey, poolAddress, isRobinhood, Boolean(cachedCandles), version])
+  }, [chain, detailsKey, poolAddress, isRobinhood, needsPublicPools, Boolean(cachedCandles), version])
 
   async function saveRisk(settings: Risk) {
     const result = await graphqlRequest<{ saveRisk: Risk | null }>({
@@ -357,16 +357,16 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     <main className="desk-scroll"><div className="shell">
       {error && <p className="notice" role="status">{error}</p>}
       {data?.issue && <p className="notice" role="status">{data.issue}</p>}
-      {chain.id === 'eth' && publicPools?.chain === 'eth' && publicPools.failed &&
-        <p className="notice" role="status">Ethereum pool feed unavailable. Showing the last available list.</p>}
+      {needsPublicPools && publicPools?.chain === chain.id && publicPools.failed &&
+        <p className="notice" role="status">{chain.label} pool feed unavailable.{visiblePools.length > 0 && ' Showing the last available pools.'}</p>}
       <div className="terminal-grid">
         <div className="terminal-market">
           <PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
-            selected={selectedPool} choose={setSelectedPool}
+            selected={pool?.pool ?? selectedPool} choose={setSelectedPool}
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>
-          <TradePanel pool={pool} pools={visiblePools} market={(pool && data?.tradeData?.[pool.pool]) ?? currentDetails?.trades}
+          <TradePanel pool={pool} pools={visiblePools} market={(pool && marketSnapshot?.tradeData?.[pool.pool]) ?? currentDetails?.trades}
             position={position} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>
