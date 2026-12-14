@@ -158,7 +158,7 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
   const cap = measure === 'cap' ? capMultiplier(pool) : null
   const multiplier = cap ?? 1
   const chartMeasure = cap === null ? 'price' : 'cap'
-  const candles = useMemo(() => multiplier === null ? [] : aggregate(data?.candles ?? [], interval).map(
+  const candles = useMemo(() => aggregate(data?.candles ?? [], interval).map(
     ([time, open, high, low, close, volume]) => ({
       time, open: open * multiplier, high: high * multiplier, low: low * multiplier, close: close * multiplier, volume
     })
@@ -212,9 +212,8 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
-    {ready && measure === 'cap' && cap === null && <p>Market cap unavailable · chart shows price.</p>}
+    {ready && measure === 'cap' && cap === null && <p className="chart-measure-note">Market cap unavailable · chart shows price.</p>}
     {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
-      <p className="chart-empty" role="status">{pool && measure === 'cap' && multiplier === null
-        ? 'Circulating market cap is unavailable for this pool.' : 'Waiting for candles for this pool.'}</p>}
+      <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
   </ResizableCard>
 }

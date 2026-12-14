@@ -107,7 +107,7 @@ function ToastItem({ item, dismiss }: { item: Toast; dismiss: (id: number) => vo
 }
 
 function Brand() {
-  return <a className="brand" href="#"><span aria-hidden="true" className="brand-icon">◒</span><span>Overnight Desk <small>LIVE</small></span></a>
+  return <a className="brand" href="#" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
 }
 
 function Dashboard({ signOut }: { signOut: () => void }) {
