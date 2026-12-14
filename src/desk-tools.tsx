@@ -3,7 +3,7 @@ import { Button, ResizableCard, Input, Label, Switch } from './ui'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
-import { compactUSD, price, time, type Pool, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
+import { compactUSD, price, time, type Pool, type Trade, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
 import { WalletPanel } from './wallet-panel'
 import type { Withdrawal, WithdrawalDraft } from './withdrawal'
 
@@ -129,6 +129,25 @@ function aggregate(candles: Candle[], interval: number): Candle[] {
   return [...grouped.values()]
 }
 
+export function tradeMarkers(trades: Trade[], candleTimes: number[], interval: number) {
+  const visible = new Set(candleTimes)
+  const buckets = new Map<number, { buy: number; sell: number }>()
+  for (const trade of trades) {
+    if (trade.side !== 'buy' && trade.side !== 'sell') continue
+    const time = Math.floor(Date.parse(trade.at) / (interval * 60_000)) * interval * 60
+    if (!visible.has(time)) continue
+    const bucket = buckets.get(time) ?? { buy: 0, sell: 0 }
+    bucket[trade.side]++
+    buckets.set(time, bucket)
+  }
+  return [...buckets].sort(([a], [b]) => a - b).flatMap(([time, count]) => [
+    ...(count.buy ? [{ time, position: 'belowBar', color: '#05CC6F', shape: 'arrowUp',
+      text: count.buy > 1 ? `B ${count.buy}` : 'B' }] : []),
+    ...(count.sell ? [{ time, position: 'aboveBar', color: '#F87171', shape: 'arrowDown',
+      text: count.sell > 1 ? `S ${count.sell}` : 'S' }] : []),
+  ])
+}
+
 function PoolInfoPanel({ pool }: { pool: Pool }) {
   const ageInfo = formatPoolAge(pool.createdAt)
   const feeBps = pool.feeBps ?? deriveFeeFromName(pool.name)
@@ -146,9 +165,9 @@ function PoolInfoPanel({ pool }: { pool: Pool }) {
   </div>
 }
 
-export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh }: {
+export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh, stale, trades }: {
   pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
-  measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; refresh: () => void
+  measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; refresh: () => void; stale?: boolean; trades?: Trade[]
 }) {
   const [interval, setInterval] = useState(5)
   const host = useRef<HTMLDivElement>(null)
@@ -163,6 +182,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
       time, open: open * multiplier, high: high * multiplier, low: low * multiplier, close: close * multiplier, volume
     })
   ), [data, interval, multiplier])
+  const [showTrades, setShowTrades] = useState(true)
+  const markers = useMemo(() => showTrades && trades?.length
+    ? tradeMarkers(trades, candles.map(candle => candle.time), interval) : [], [trades, candles, interval, showTrades])
   const ready = candles.length > 0 && Boolean(window.OvernightOpenCharts)
   useEffect(() => {
     if (!ready || !host.current) return
@@ -174,15 +196,16 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     if (!ready) return
     const close = candles.at(-1)!.close
     chart.current?.render({
-      candles, timeframe: interval === 60 ? '1h' : interval + 'm', markers: [], theme, symbol: pool?.symbol || pool?.name,
+      candles, timeframe: interval === 60 ? '1h' : interval + 'm', markers, theme, symbol: pool?.symbol || pool?.name,
       pipDigits: chartMeasure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
-  }, [ready, candles, interval, pool, theme, chartMeasure])
+  }, [ready, candles, interval, pool, theme, chartMeasure, markers])
   const headline = measure === 'cap' ? pool?.marketCap : pool?.price
   const label = measure === 'cap' ? 'Market cap' : 'Price'
   
   return <ResizableCard className="panel chart-card" id="chart" resizeId="chart" minHeight={245}>
     <h1 className="sr-only">{pool?.name ?? chain.label}</h1>
+    {stale && <p className="notice" role="status">{data ? 'Chart data is stale.' : 'Chart data is temporarily unavailable.'}</p>}
     <div className="chart-toolbar" role="region" aria-label="Chart controls">
       <div className="chart-pool-picker">
         <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
@@ -209,6 +232,8 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
           <Button aria-pressed={measure === 'price'} onClick={() => setMeasure('price')}>Price</Button>
           <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
         </div>
+        <Button type="button" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
+          title="Show recent market buys and sells on the chart">Trades</Button>
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>

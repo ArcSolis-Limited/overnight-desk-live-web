@@ -102,7 +102,6 @@ export const TableBody = slot('tbody', 'table-body')
 export const TableRow = slot('tr', 'table-row')
 export const TableHead = slot('th', 'table-head')
 export const TableCell = slot('td', 'table-cell')
-export const Toast = slot('div', 'desk-toast')
 
 type ProgressTone = 'default' | 'success' | 'warning' | 'danger'
 

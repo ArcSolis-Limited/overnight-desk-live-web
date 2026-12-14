@@ -188,6 +188,6 @@ export async function fetchPoolDetails(chain: Chain, pool: string, signal: Abort
     return [{ id: String(id), at: a.block_timestamp, side: a.kind, amount, usd, tokenPrice,
       maker: /^0x[\da-f]{40}$/i.test(a.tx_from_address) ? a.tx_from_address : null, hash: a.tx_hash }]
   }) : []
-  return { candles: rows.length ? { candles: rows, checkedAt } : undefined,
+  return { candlesFailed: candles.status === 'rejected', candles: rows.length ? { candles: rows, checkedAt } : undefined,
     trades: Array.isArray(tradeRows) ? { trades: parsed, checkedAt } : undefined }
 }

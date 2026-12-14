@@ -1,0 +1,33 @@
+.notification-trigger { cursor: pointer; display: grid; place-items: center; min-height: 29px; }
+.notification-trigger[data-state="open"] { color: var(--accent); border-color: var(--accent); }
+.wallet-nav .notification-trigger { margin-inline-start: auto; }
+.notification-popover {
+  z-index: 120; width: min(300px, calc(100vw - 24px));
+  max-height: min(440px, var(--radix-popover-content-available-height));
+  overflow: auto; padding: 14px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--text);
+  box-shadow: 0 8px 28px #0006; white-space: normal;
+}
+.notification-popover h2, .notification-popover h3 { margin: 0 0 8px; font-size: 14px; }
+.notification-popover h3 { margin-top: 14px; }
+.notification-popover label { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.notification-popover ul { list-style: none; padding: 0; margin: 0; }
+.notification-popover li { padding: 6px 0; overflow-wrap: anywhere; }
+.notification-popover small { display: block; }
+.desk-toast-viewport {
+  position: fixed; right: 12px; bottom: calc(47px + env(safe-area-inset-bottom)); z-index: 150;
+  width: min(360px, calc(100vw - 24px)); padding: 0; margin: 0; list-style: none;
+  display: grid; gap: 8px;
+}
+.desk-notification-toast {
+  position: relative; display: grid; justify-items: start; gap: 5px;
+  border: 1px solid var(--line); border-inline-start: 3px solid var(--accent);
+  background: var(--surface); color: var(--text); border-radius: 8px;
+  padding: 12px 34px 12px 12px; box-shadow: 0 8px 28px #0006; overflow-wrap: anywhere;
+}
+.desk-notification-toast[data-variant="destructive"] { border-inline-start-color: var(--sell); }
+.desk-notification-toast[data-swipe="move"] { transform: translateX(var(--radix-toast-swipe-move-x)); }
+.desk-notification-toast[data-swipe="cancel"] { transform: translateX(0); transition: transform .15s ease-out; }
+.desk-toast-title { font-weight: 650; }
+.desk-toast-description { font-size: .8rem; }
+.desk-toast-close { position: absolute; inset: 6px 6px auto auto; }

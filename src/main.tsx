@@ -1,3 +1,4 @@
+import { NotificationMenu, Notifications, clearNotificationHistory, useNotifications } from './notifications'
 import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
 import { useGroupRef } from 'react-resizable-panels'
 import { Amplify } from 'aws-amplify'
@@ -6,13 +7,13 @@ import { OperatorLogin } from './operator-login'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
-import { Button, ThemeSwitcher, Toast as ToastSurface, type ThemePreference } from './ui'
+import { ThemeSwitcher, type ThemePreference } from './ui'
 import { PoolChart, RiskPanel, WalletFloat, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
   type Activity, type Pending, type Pool, type Position, type TradeData } from './workspace'
 
-import { AlertBell, ChainMenubar } from './terminal-controls'
+import { ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
 import {
@@ -76,9 +77,7 @@ async function graphqlRequest<T>(options: {
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
 const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
-type Toast = { id: number; text: string }
 const themeKey = 'overnight-theme'
-const toastKey = 'overnight-live-toasts'
 const walletPanelKey = 'overnight-live-wallet-panel'
 
 function initialTheme(): ThemePreference {
@@ -100,14 +99,6 @@ function useTheme() {
   return { preference, theme, choose: (next: ThemePreference) => { setPreference(next); writePreference(themeKey, next) } }
 }
 
-function ToastItem({ item, dismiss }: { item: Toast; dismiss: (id: number) => void }) {
-  useEffect(() => {
-    const timer = setTimeout(() => dismiss(item.id), 6500)
-    return () => clearTimeout(timer)
-  }, [item.id, dismiss])
-  return <ToastSurface><p>{item.text}</p><Button aria-label="Dismiss notification" onClick={() => dismiss(item.id)}>×</Button></ToastSurface>
-}
-
 function Brand() {
   return <a className="brand" href="#" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
 }
@@ -125,17 +116,25 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     writePreference(walletPanelKey, open ? 'open' : 'minimized')
     if (!open) walletButton.current?.focus()
   }
-  const [toastsEnabled, setToastsEnabled] = useState(() => readPreference(toastKey) !== 'off')
-  const [toasts, setToasts] = useState<Toast[]>([])
-  const lastActivity = useRef<number | null>(null)
-  const nextToastId = useRef(0)
-  const dismiss = useCallback((id: number) => setToasts(previous => previous.filter(item => item.id !== id)), [])
-  const notify = useCallback((text: string) => {
-    if (!toastsEnabled) return
-    const id = ++nextToastId.current
-    setToasts(previous => [...previous.slice(-2), { id, text }])
-  }, [toastsEnabled])
-  const [data, setData] = useState<Snapshot | null>(null)
+  const { notify: alert } = useNotifications()
+  const lastActivity = useRef<{ chain: string; newest: number }>()
+  const notify = useCallback((text: string) => alert('settings', text), [alert])
+  const [watched, setWatched] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(readPreference('overnight-watched-pools') ?? '[]')
+      return Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []
+    } catch { return [] }
+  })
+  const previousLiquidity = useRef(new Map<string, number>())
+  const health = useRef(new Map<string, boolean>())
+  const reportHealth = useCallback((id: string, label: string, healthy: boolean) => {
+    const previous = health.current.get(id)
+    health.current.set(id, healthy)
+    if (previous === healthy || (previous === undefined && healthy)) return
+    alert('live', healthy ? label + ' restored' : label + ' interrupted',
+      { id, kind: healthy ? 'success' : 'info', description: healthy ? undefined : 'Retrying automatically.' })
+  }, [alert])
+  const [snapshot, setSnapshot] = useState<{ chain: string; data: Snapshot | null }>()
   const [risk, setRisk] = useState<Risk | null>(null)
   const [worker, setWorker] = useState<WorkerControl | null>(null)
   const [workerError, setWorkerError] = useState('')
@@ -149,6 +148,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const isRobinhood = chain.id === 'robinhood'
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
+  const data = snapshot?.chain === workerKey ? snapshot.data : null
   const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
   const robinhoodData = isRobinhood && (data?.chainId === 4663 || data?.chainId === undefined) ? data : null
   const marketSnapshot = robinhoodData ?? ethereumData
@@ -183,6 +183,9 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const workerCandles = poolAddress ? marketSnapshot?.chartData?.[poolAddress] : undefined
   const cachedCandles = workerCandles?.candles.length && Date.now() - Date.parse(workerCandles.checkedAt) < 180_000
     ? workerCandles : undefined
+  const workerTrades = poolAddress ? marketSnapshot?.tradeData?.[poolAddress] : undefined
+  const recentWorkerTrades = Boolean(workerTrades && Date.now() - Date.parse(workerTrades.checkedAt) < 180_000)
+  const marketTrades = recentWorkerTrades ? workerTrades : currentDetails?.trades ?? workerTrades
   const displayCandles = cachedCandles ?? currentDetails?.candles ?? workerCandles
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -198,14 +201,18 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
-          setData(result.data?.getStatus ? JSON.parse(result.data.getStatus) : null)
+          setSnapshot({ chain: workerKey, data: result.data?.getStatus ? JSON.parse(result.data.getStatus) : null })
           setRisk(result.data?.getRisk ?? null)
           setWorker(result.data?.worker ?? null)
           setWorkerError('')
           setError('')
+          reportHealth('desk:' + workerKey, chain.label + ' desk connection', true)
         }
       } catch {
-        if (!stale) setError('Couldn’t load the latest snapshot. Check the desk connection and try again.')
+        if (!stale) {
+          setError('Couldn’t load the latest snapshot. Check the desk connection and try again.')
+          reportHealth('desk:' + workerKey, chain.label + ' desk connection', false)
+        }
       } finally {
         if (!stale) {
           setLoading(false)
@@ -215,7 +222,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     }
     void poll()
     return () => { stale = true; clearTimeout(timer) }
-  }, [version, workerKey])
+  }, [version, workerKey, chain.label, reportHealth])
 
   useEffect(() => {
     if (!needsPublicPools) return
@@ -224,17 +231,23 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       try {
         const rows = await fetchPools(chain, controller.signal)
         if (!rows.length) throw new Error('No pools returned')
-        if (!controller.signal.aborted) setPublicPools({ chain: chain.id, rows })
+        if (!controller.signal.aborted) {
+          setPublicPools({ chain: chain.id, rows })
+          reportHealth('feed:' + chain.id, chain.label + ' pool feed', true)
+        }
       } catch {
-        if (!controller.signal.aborted) setPublicPools(previous => ({
-          chain: chain.id, rows: previous?.chain === chain.id ? previous.rows : [], failed: true
-        }))
+        if (!controller.signal.aborted) {
+          setPublicPools(previous => ({
+            chain: chain.id, rows: previous?.chain === chain.id ? previous.rows : [], failed: true
+          }))
+          reportHealth('feed:' + chain.id, chain.label + ' pool feed', false)
+        }
       }
     }
     void load()
     const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, needsPublicPools, version])
+  }, [chain, needsPublicPools, version, reportHealth])
 
   useEffect(() => {
     if (!poolAddress) return
@@ -246,11 +259,16 @@ function Dashboard({ signOut }: { signOut: () => void }) {
           if (!controller.signal.aborted && found) setMetadata(found)
         }).catch(() => { /* Keep the last metadata on provider errors. */ })
       }
-      if (cachedCandles) return
+      if (cachedCandles && recentWorkerTrades) return
       const details = await fetchPoolDetails(chain, address, controller.signal)
-      if (!controller.signal.aborted) setPublicDetails(previous => ({
+      if (controller.signal.aborted) return
+      if (!cachedCandles && (details.candles || details.candlesFailed)) {
+        reportHealth('chart:' + detailsKey, chain.label + ' chart data', Boolean(details.candles))
+      }
+      setPublicDetails(previous => ({
         key: detailsKey,
         data: {
+          candlesFailed: details.candlesFailed,
           candles: details.candles ?? (previous?.key === detailsKey ? previous.data.candles : undefined),
           trades: details.trades ?? (previous?.key === detailsKey ? previous.data.trades : undefined)
         }
@@ -259,7 +277,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     void load()
     const timer = setInterval(load, 120_000)
     return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, detailsKey, poolAddress, isRobinhood, needsPublicPools, Boolean(cachedCandles), version])
+  }, [chain, detailsKey, poolAddress, isRobinhood, needsPublicPools, Boolean(cachedCandles), recentWorkerTrades, version, reportHealth])
 
   async function saveRisk(settings: Risk) {
     const result = await graphqlRequest<{ saveRisk: Risk | null }>({
@@ -280,10 +298,12 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       })
       if (!('data' in result) || result.errors?.length || !result.data?.setWorker) throw new Error(`Could not change ${chain.label} worker`)
       setWorker(result.data.setWorker)
-      notify?.(enabled ? `${chain.label} worker enabled` : `${chain.label} worker stopped`)
+      alert('bot', enabled ? `${chain.label} worker enabled` : `${chain.label} worker stopped`, { kind: 'success' })
       refresh(v => v + 1)
     } catch (error) {
-      setWorkerError(error instanceof Error ? error.message : `Could not change ${chain.label} worker`)
+      const message = error instanceof Error ? error.message : `Could not change ${chain.label} worker`
+      setWorkerError(message)
+      alert('bot', message, { kind: 'error', persistent: true, history: true })
     } finally {
       setWorkerBusy(false)
     }
@@ -322,15 +342,42 @@ function Dashboard({ signOut }: { signOut: () => void }) {
 
   useEffect(() => {
     if (!data) return
+    const previous = lastActivity.current
     const newest = data.activity[0]?.id ?? 0
-    if (lastActivity.current !== null) {
-      data.activity.filter(event => event.id > lastActivity.current! &&
-        /^(?:(?:BUY|SELL) confirmed|Transaction still pending|Confirmations need manual reconciliation|.*Execution halted)/i.test(event.text))
-        .slice(0, 3).reverse().forEach(event => notify(event.text.split('\n')[0]))
+    lastActivity.current = { chain: workerKey, newest }
+    if (previous?.chain !== workerKey) return
+    data.activity.filter(event => event.id > previous.newest &&
+      /^(?:(?:BUY|SELL) confirmed|Transaction still pending|Confirmations need manual reconciliation|.*Execution halted|.*(?:session|permission).*expired)/i.test(event.text))
+      .slice(0, 3).reverse().forEach(event => {
+        const urgent = /reconciliation|halted|expired/i.test(event.text)
+        alert('bot', event.text.split('\n')[0], { persistent: urgent, history: true,
+          kind: urgent ? 'error' : 'info', action: urgent ? {
+            label: 'Open worker', onClick: () => document.getElementById('desk-worker')?.scrollIntoView({ block: 'nearest' })
+          } : undefined })
+      })
+  }, [data, workerKey, alert])
+
+  const liquidityFloor = marketSnapshot?.liquidityFloor || 20_000
+  useEffect(() => {
+    if (publicPools?.chain === chain.id && publicPools.failed && !marketSnapshot) return
+    for (const row of visiblePools) {
+      const key = chain.id + ':' + row.pool
+      if (!watched.includes(key)) continue
+      const previous = previousLiquidity.current.get(key)
+      previousLiquidity.current.set(key, row.liquidity)
+      if (previous !== undefined && previous < liquidityFloor && row.liquidity >= liquidityFloor) {
+        alert('watch', row.name + ' crossed your liquidity threshold', {
+          description: '$' + liquidityFloor.toLocaleString() + ' minimum liquidity',
+          action: { label: 'Open pool', onClick: () => {
+            setChain(chain)
+            writePreference('overnight-live-chain', chain.id)
+            setSelectedPool(row.pool)
+          } },
+        })
+      }
     }
-    lastActivity.current = newest
-  }, [data, notify])
-  
+  }, [visiblePools, watched, liquidityFloor, chain, marketSnapshot, publicPools, alert])
+
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = isRobinhood
     ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
@@ -349,12 +396,12 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
-      <AlertBell enabled={toastsEnabled} toggle={() => {
-        const enabled = !toastsEnabled
-        setToastsEnabled(enabled); writePreference(toastKey, enabled ? 'on' : 'off')
-        if (!enabled) setToasts([])
-        else setToasts([{ id: ++nextToastId.current, text: 'Toast notifications turned on' }])
-      }}/>
+      <NotificationMenu watchControl={pool && <button type="button" onClick={() => {
+        const next = watched.includes(detailsKey) ? watched.filter(key => key !== detailsKey) : [...watched, detailsKey]
+        previousLiquidity.current.delete(detailsKey)
+        setWatched(next)
+        writePreference('overnight-watched-pools', JSON.stringify(next))
+      }}>{watched.includes(detailsKey) ? 'Unwatch' : 'Watch'} {pool.name}</button>}/>
       <ThemeSwitcher value={preference} onChange={choose}/>
       <button onClick={signOut}>Sign out</button>
     </div></div></header>
@@ -366,16 +413,18 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       <DeskPanes columnGroup={columnGroup} rowGroup={rowGroup} chart={<PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
             selected={pool?.pool ?? selectedPool} choose={setSelectedPool}
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
+            trades={marketTrades?.trades}
+            stale={Boolean(!cachedCandles && currentDetails?.candlesFailed)}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
-            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel pool={pool} pools={visiblePools} market={(pool && marketSnapshot?.tradeData?.[pool.pool]) ?? currentDetails?.trades}
+            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel pool={pool} pools={visiblePools} market={marketTrades}
             position={position} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={<>
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
             wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
           {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
-          <WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
-            available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/>
+          <div id="desk-worker"><WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
+            available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/></div>
         </>}/>
     </div></main>
     <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
@@ -385,14 +434,14 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     <WalletFloat theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
       saveWithdrawal={saveWithdrawalDraft} readWithdrawal={readWithdrawal}
-      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={notify}/>
-    <div className="toast-stack" aria-live="polite" aria-atomic="false">
-      {toasts.map(item => <ToastItem key={item.id} item={item} dismiss={dismiss}/>)}
-    </div>
+      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={text => alert('wallet', text, { kind: 'success' })}/>
   </div>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <OperatorLogin>{signOut => <Dashboard signOut={signOut}/>}</OperatorLogin> :
+  {configured ? <OperatorLogin>{signOut => {
+    const endSession = () => { clearNotificationHistory(); signOut() }
+    return <Notifications><Dashboard signOut={endSession}/></Notifications>
+  }}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
 </StrictMode>)
