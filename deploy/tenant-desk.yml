@@ -1,0 +1,233 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated Overnight Desk tenant records and read-only admin views
+Parameters:
+  PoolId: {Type: String}
+  ClientId: {Type: String}
+  CodeBucket: {Type: String}
+  CodeKey: {Type: String}
+  UserOrigin: {Type: String}
+  AdminOrigin: {Type: String}
+  ProvisionSigners:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  KeyAdminArn:
+    Type: String
+    Default: ''
+  EthereumRpc:
+    Type: String
+    Default: ''
+    NoEcho: true
+  RobinhoodRpc:
+    Type: String
+    Default: ''
+    NoEcho: true
+  ElysiumRpc:
+    Type: String
+    Default: ''
+    NoEcho: true
+Rules:
+  RequireKeyAdministrator:
+    RuleCondition: !Equals [!Ref ProvisionSigners, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref KeyAdminArn, '']]
+        AssertDescription: Choose the existing IAM principal that will manage delegation keys.
+Conditions:
+  CreateSignerKeys: !Equals [!Ref ProvisionSigners, 'true']
+Resources:
+  DeskRecords:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: owner, AttributeType: S}
+        - {AttributeName: recordId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: owner, KeyType: HASH}
+        - {AttributeName: recordId, KeyType: RANGE}
+      TimeToLiveSpecification: {AttributeName: expiresAt, Enabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+  UserRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: UserDeskRecords
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
+                Resource: !GetAtt DeskRecords.Arn
+              - Effect: Allow
+                Action: cognito-idp:AdminGetUser
+                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${PoolId}
+        - !If
+          - CreateSignerKeys
+          - PolicyName: InactiveDelegationKeyProvisioning
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: kms:CreateKey
+                  Resource: '*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestTag/OvernightDeskTenant: !Ref DeskRecords
+                      kms:KeySpec: ECC_SECG_P256K1
+                      kms:KeyUsage: SIGN_VERIFY
+                      kms:KeyOrigin: AWS_KMS
+                - Effect: Allow
+                  Action: kms:TagResource
+                  Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                  Condition:
+                    StringEquals:
+                      aws:RequestTag/OvernightDeskTenant: !Ref DeskRecords
+                - Effect: Allow
+                  Action: [kms:GetPublicKey, kms:DescribeKey]
+                  Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                  Condition:
+                    StringEquals:
+                      aws:ResourceTag/OvernightDeskTenant: !Ref DeskRecords
+          - !Ref AWS::NoValue
+  AdminRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ReadUserDesks
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'dynamodb:Query', Resource: !GetAtt DeskRecords.Arn}
+              - Effect: Allow
+                Action: [cognito-idp:AdminGetUser, cognito-idp:AdminListGroupsForUser]
+                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${PoolId}
+  UserHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: handler.user
+      Timeout: 18
+      MemorySize: 256
+      Role: !GetAtt UserRole.Arn
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref DeskRecords
+          POOL_ID: !Ref PoolId
+          CLIENT_ID: !Ref ClientId
+          PROVISION_SIGNERS: !Ref ProvisionSigners
+          KEY_ADMIN_ARN: !Ref KeyAdminArn
+          PROVISIONER_ARN: !GetAtt UserRole.Arn
+          RPC_1: !Ref EthereumRpc
+          RPC_4663: !Ref RobinhoodRpc
+          RPC_99901: !Ref ElysiumRpc
+  AdminHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: handler.admin
+      Timeout: 12
+      MemorySize: 256
+      Role: !GetAtt AdminRole.Arn
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref DeskRecords
+          POOL_ID: !Ref PoolId
+          CLIENT_ID: !Ref ClientId
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: overnight-desk-tenant
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: [!Ref UserOrigin, !Ref AdminOrigin]
+        AllowHeaders: [Authorization, Content-Type]
+        AllowMethods: [GET, POST]
+  Auth:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: DeskUser
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Audience: [!Ref ClientId]
+        Issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${PoolId}
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingBurstLimit: 20, ThrottlingRateLimit: 10}
+  UserIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt UserHandler.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 18000
+  AdminIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AdminHandler.Arn
+      PayloadFormatVersion: '2.0'
+  ReadDesk:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /desk
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Auth
+      Target: !Sub integrations/${UserIntegration}
+  WriteDesk:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /desk
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Auth
+      Target: !Sub integrations/${UserIntegration}
+  ReadAdminDesk:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /admin/desk
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Auth
+      Target: !Sub integrations/${AdminIntegration}
+  InvokeUser:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref UserHandler
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/desk
+  InvokeAdmin:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AdminHandler
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/admin/desk
+Outputs:
+  Endpoint:
+    Value: !GetAtt Api.ApiEndpoint

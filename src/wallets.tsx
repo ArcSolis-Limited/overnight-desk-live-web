@@ -18,7 +18,7 @@ function wallet() {
   return createWalletClient({ transport: custom(provider, { retryCount: 0 }) }).extend(publicActions)
 }
 
-export function Wallets({ signOut }: { signOut: () => void }) {
+export function Wallets({ signOut, operator }: { signOut: () => void; operator: boolean }) {
   const { notify } = useNotifications()
   const lifetime = useRef<AbortController>()
   useEffect(() => {
@@ -131,7 +131,7 @@ export function Wallets({ signOut }: { signOut: () => void }) {
 
   return <main className="shell wallet-page">
     <header className="wallet-nav">
-      <a href="/">← Trading desk</a><NotificationMenu/><button type="button" onClick={signOut}>Sign out</button>
+      <a href={operator ? "/" : "?page=desk"}>← {operator ? "Trading desk" : "My desk"}</a><NotificationMenu/><button type="button" onClick={signOut}>Sign out</button>
     </header>
     <div className="wallet-title"><h1>Wallets</h1><button type="button" onClick={() => setTab(tab === 'history' ? 'transfer' : 'history')}>{tab === 'history' ? 'Transfer' : 'History'}</button></div>
     <div className="wallet-grid">
