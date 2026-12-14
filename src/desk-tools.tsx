@@ -177,6 +177,7 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
   const cap = measure === 'cap' ? capMultiplier(pool) : null
   const multiplier = cap ?? 1
   const chartMeasure = cap === null ? 'price' : 'cap'
+  const measureNote = measure === 'cap' && cap === null ? 'Market cap unavailable · chart shows price.' : undefined
   const candles = useMemo(() => aggregate(data?.candles ?? [], interval).map(
     ([time, open, high, low, close, volume]) => ({
       time, open: open * multiplier, high: high * multiplier, low: low * multiplier, close: close * multiplier, volume
@@ -197,9 +198,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     const close = candles.at(-1)!.close
     chart.current?.render({
       candles, timeframe: interval === 60 ? '1h' : interval + 'm', markers, theme, symbol: pool?.symbol || pool?.name,
-      pipDigits: chartMeasure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
+      measureNote, pipDigits: chartMeasure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
-  }, [ready, candles, interval, pool, theme, chartMeasure, markers])
+  }, [ready, candles, interval, pool, theme, chartMeasure, measureNote, markers])
   const headline = measure === 'cap' ? pool?.marketCap : pool?.price
   const label = measure === 'cap' ? 'Market cap' : 'Price'
   
@@ -232,12 +233,11 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
           <Button aria-pressed={measure === 'price'} onClick={() => setMeasure('price')}>Price</Button>
           <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
         </div>
-        <Button type="button" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
+        <Button type="button" className="chart-trades-toggle" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
           title="Show recent market buys and sells on the chart">Trades</Button>
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
-    {ready && measure === 'cap' && cap === null && <p className="chart-measure-note">Market cap unavailable · chart shows price.</p>}
     {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
       <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
   </ResizableCard>

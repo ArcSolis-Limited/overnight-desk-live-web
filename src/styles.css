@@ -266,12 +266,13 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   font-size: .6875rem;
 }
 .chart-segments button[aria-pressed=true] { background: var(--brand-yellow); color: var(--brand-action-text); }
+.chart-trades-toggle { min-block-size: 28px; padding: 2px 7px; font-size: .6875rem; }
 .chart-refresh { min-inline-size: 27px; min-block-size: 28px; padding: 0 5px; font-size: 1rem; }
 .pool-chart { position: relative; flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden; }
 /* The chart engine measures its inner host. Both wrapper rows need a definite height. */
 .pool-chart > .opencharts {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: 20px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   --card: 215 48% 17%;
@@ -301,15 +302,16 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 0 8px;
   background: hsl(var(--card));
 }
-.pool-chart .desk-opencharts-controls details { position: relative; }
+.pool-chart .desk-opencharts-controls details { position: relative; flex: none; }
 .pool-chart .desk-opencharts-controls summary {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 3px 7px;
+  padding: 0 5px;
+  line-height: 16px;
   border: 1px solid transparent;
   border-radius: 6px;
   color: hsl(var(--muted-foreground));
@@ -385,7 +387,8 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 }
 /* Keep the chart's drawing tools and overlays below the indicator dropdown. */
 .pool-chart .desk-opencharts-canvas { position: relative; isolation: isolate; min-width: 0; min-height: 0; }
-.chart-measure-note { margin: 4px 8px; color: var(--muted); font-size: .75rem; }
+.chart-measure-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .6875rem; }
+.pool-chart .desk-opencharts-controls > button { flex: none; padding: 0 5px; font-size: .6875rem; line-height: 16px; }
 .chart-empty{flex:1;margin:0;display:grid;place-items:center;padding:12px;color:var(--muted);font-size:.83rem;text-align:center}
 .trade-panel .resizable-card-body{display:flex;flex-direction:column}
 .trade-panel .trade-scroll{max-height:none;min-height:0}
@@ -829,3 +832,20 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   overflow: auto;
   background: hsl(var(--card));
 }
+
+.desk-chart-settings-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.desk-chart-settings-layer[open] { display: flex; }
+.desk-chart-settings-layer::backdrop { background: rgb(0 0 0 / 50%); }
+.desk-chart-settings-panel { max-height: calc(100dvh - 16px); background: hsl(var(--card)); }
