@@ -297,19 +297,96 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   --primary: 154 100% 21%;
   --primary-foreground: 0 0% 100%;
 }
-.pool-chart .desk-opencharts-controls { z-index: 2; position: relative; display: flex; gap: 6px; padding: 4px 8px; }
-.pool-chart .desk-opencharts-controls summary { cursor: pointer; color: hsl(var(--muted-foreground)); font-size: .75rem; }
-.pool-chart .desk-opencharts-controls details > div {
-  position: absolute;
-  max-height: 160px;
-  overflow: auto;
-  padding: 6px 8px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+.pool-chart .desk-opencharts-controls {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
   background: hsl(var(--card));
 }
-.pool-chart .desk-opencharts-controls label { display: flex; align-items: center; gap: 5px; }
-.pool-chart .desk-opencharts-canvas { min-width: 0; min-height: 0; }
+.pool-chart .desk-opencharts-controls details { position: relative; }
+.pool-chart .desk-opencharts-controls summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  font-size: .75rem;
+  list-style: none;
+}
+.pool-chart .desk-opencharts-controls summary::-webkit-details-marker { display: none; }
+.pool-chart .desk-opencharts-controls summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: translateY(-1px) rotate(45deg);
+}
+.pool-chart .desk-opencharts-controls details[open] summary,
+.pool-chart .desk-opencharts-controls summary:hover {
+  border-color: hsl(var(--border));
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+}
+.pool-chart .desk-opencharts-controls details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.pool-chart .desk-opencharts-controls :focus-visible {
+  outline: 2px solid var(--brand-yellow);
+  outline-offset: 1px;
+}
+.pool-chart .desk-opencharts-controls details > div {
+  position: absolute;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-start: 0;
+  display: grid;
+  gap: 2px;
+  inline-size: min(17rem, calc(100vw - 36px));
+  max-block-size: min(164px, 38dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  color: hsl(var(--foreground));
+  background: hsl(var(--card) / .88);
+  box-shadow: 0 10px 30px rgb(6 15 28 / 35%), inset 0 1px rgb(255 255 255 / 10%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(16px) saturate(135%);
+}
+.pool-chart .desk-opencharts-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 33px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: .75rem;
+  line-height: 1.3;
+}
+.pool-chart .desk-opencharts-controls label:hover { background: hsl(var(--secondary)); }
+.pool-chart .desk-opencharts-controls label:has(input:checked) {
+  border-color: hsl(var(--border));
+  background: hsl(var(--secondary));
+}
+.pool-chart .desk-opencharts-controls label input[type=checkbox] {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  min-inline-size: 16px;
+  min-block-size: 16px;
+  margin: 0;
+  accent-color: var(--brand-yellow);
+  cursor: pointer;
+}
+/* Keep the chart's drawing tools and overlays below the indicator dropdown. */
+.pool-chart .desk-opencharts-canvas { position: relative; isolation: isolate; min-width: 0; min-height: 0; }
 .chart-measure-note { margin: 4px 8px; color: var(--muted); font-size: .75rem; }
 .chart-empty{flex:1;margin:0;display:grid;place-items:center;padding:12px;color:var(--muted);font-size:.83rem;text-align:center}
 .trade-panel .resizable-card-body{display:flex;flex-direction:column}
