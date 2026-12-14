@@ -810,3 +810,22 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   .pools-table table { min-width: 510px; }
   .pools-table .table-head, .pools-table .table-cell { padding-inline: 8px; }
 }
+
+/* OpenCharts context menus use the browser top layer to escape the split panes. */
+.desk-chart-context-layer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+.desk-chart-context-menu {
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  background: hsl(var(--card));
+}
