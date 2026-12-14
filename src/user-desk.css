@@ -7,12 +7,3 @@
 .user-desk-table { overflow: auto; margin: 12px 0; }
 .user-desk-table table { width: 100%; }
 .user-desk-table td { overflow-wrap: anywhere; }
-.user-desk, .user-desk button, .user-desk input, .user-desk select { font-family: inherit; font-size: .8125rem; }
-.user-desk h2, .desk-account-settings h3 { font-size: .9375rem; }
-.portfolio-chart { height: 340px; min-width: 0; }
-.portfolio-chart text { fill: var(--muted); font-family: inherit; font-size: .75rem; }
-.portfolio-tooltip { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); }
-.portfolio-tooltip span { display: flex; align-items: center; gap: 7px; }
-.portfolio-tooltip i { width: 8px; height: 8px; background: var(--accent); border-radius: 2px; }
-.managed-wallet { margin-block: 12px; padding-block: 10px; border-block: 1px solid var(--line); }
-.managed-wallet code, .desk-account-settings code { overflow-wrap: anywhere; }

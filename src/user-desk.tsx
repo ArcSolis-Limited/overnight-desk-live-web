@@ -1,7 +1,4 @@
-import { ManagedWallet } from './managed-wallet'
-import { deskRequest as request, tenantEndpoint as endpoint } from './desk-api'
-import { AccountSettings } from './account-settings'
-import { Portfolio } from './portfolio'
+import { fetchAuthSession } from 'aws-amplify/auth'
 import { useEffect, useState, type FormEvent } from 'react'
 import { createWalletClient, custom } from 'viem'
 import { chains } from './markets'
@@ -9,6 +6,7 @@ import { NotificationMenu } from './notifications'
 import './wallets.css'
 import './user-desk.css'
 
+const endpoint = import.meta.env.VITE_DESK_TENANT_URL
 const networks = [
   { id: 1, label: 'Ethereum', market: 'eth' },
   { id: 4663, label: 'Robinhood', market: 'robinhood' },
@@ -18,6 +16,22 @@ const sections = ['Wallets', 'Risk', 'Positions', 'Orders', 'Transactions'] as c
 type Section = typeof sections[number]
 type DeskRow = Record<string, string | number | boolean | null> & { recordId: string }
 type Page = { records: DeskRow[]; cursor?: string }
+
+async function request<T>(query?: URLSearchParams, action?: object, signal?: AbortSignal): Promise<T> {
+  if (!endpoint) throw new Error('Your personal desk is not configured in this environment.')
+  const token = (await fetchAuthSession()).tokens?.accessToken
+  if (!token) throw new Error('Sign in again to open your desk.')
+  const url = new URL('/desk', endpoint)
+  if (query) url.search = query.toString()
+  const response = await fetch(url, {
+    method: action ? 'POST' : 'GET', signal,
+    headers: { Authorization: 'Bearer ' + token.toString(), 'Content-Type': 'application/json' },
+    body: action ? JSON.stringify(action) : undefined,
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error ?? 'Your desk request failed.')
+  return result
+}
 
 const fields: Record<Section, [string, string][]> = {
   Wallets: [['kind', 'Type'], ['address', 'Owner address'], ['signerAddress', 'Signer address'], ['state', 'Status']],
@@ -31,10 +45,7 @@ function cell(field: string, value: unknown) {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value !== 'string' && typeof value !== 'number') return '—'
   if (field === 'state' && value === 'inactive') return 'Ready for delegation'
-  if (field === 'kind') {
-    if (value === 'managed-wallet') return 'Managed wallet'
-    return value === 'delegation-signer' ? 'KMS delegation signer' : 'Verified external wallet'
-  }
+  if (field === 'kind') return value === 'delegation-signer' ? 'KMS delegation signer' : 'Verified owner wallet'
   if (field.endsWith('At') && typeof value === 'string') return new Date(value).toLocaleString()
   return value
 }
@@ -48,7 +59,7 @@ export async function initializeDeskSigners() {
 }
 
 export function UserDesk({ signOut, operator }: { signOut: () => void; operator: boolean }) {
-  const [section, setSection] = useState<Section | 'Portfolio' | 'Account'>('Portfolio')
+  const [section, setSection] = useState<Section>('Wallets')
   const [page, setPage] = useState<Page>()
   const [wallets, setWallets] = useState<DeskRow[]>([])
   const [revision, setRevision] = useState(0)
@@ -58,12 +69,10 @@ export function UserDesk({ signOut, operator }: { signOut: () => void; operator:
   const [busy, setBusy] = useState(false)
   const [network, setNetwork] = useState(networks[0])
   const [selectedAddress, setSelectedAddress] = useState('')
-  const managedWallet = wallets.find(row => row.kind === 'managed-wallet' && row.state === 'ready' && row.chainId === network.id)
-  const chainWallets = wallets.filter(row => (row.kind === 'connected-owner' || (row.kind === 'managed-wallet' && row.state === 'ready')) && row.chainId === network.id)
+  const chainWallets = wallets.filter(row => row.kind === 'connected-owner' && row.chainId === network.id)
   const address = chainWallets.find(row => row.address === selectedAddress)?.address ?? chainWallets[0]?.address
 
   useEffect(() => {
-    if (section === 'Portfolio' || section === 'Account') return
     const abort = new AbortController()
     const query = new URLSearchParams({ section: section.toLowerCase() })
     if (cursor) query.set('cursor', cursor)
@@ -145,21 +154,19 @@ export function UserDesk({ signOut, operator }: { signOut: () => void; operator:
         if (next) setNetwork(next)
       }}>{networks.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label>
     </div>
-    <nav className="user-desk-tabs" aria-label="Desk sections">{(['Portfolio', ...sections, 'Account'] as const).map(name =>
+    <nav className="user-desk-tabs" aria-label="Desk sections">{sections.map(name =>
       <button key={name} disabled={busy} aria-pressed={name === section} onClick={() => {
         if (section !== name) setPage(undefined)
         setSection(name); setCursor(undefined); setFeedback('')
       }}>{name}</button>)}</nav>
     {feedback && <p role="status">{feedback}</p>}
     {error && <p role="alert">{error}</p>}
-    {section === 'Portfolio' ? <Portfolio/> : section === 'Account' ? <AccountSettings signOut={signOut}/> : <section className="wallet-panel">
+    <section className="wallet-panel">
       <h2>{section}</h2>
       {section === 'Wallets' && <div className="user-desk-actions">
         <button disabled={busy || !endpoint} onClick={() => void run(linkWallet, 'Wallet ownership verified.')}>Verify wallet ownership</button>
-        <small>Managed wallets are created automatically. External wallet linking is optional.</small>
+        <small>Delegation signers are prepared automatically. Your wallet retains control of your funds.</small>
       </div>}
-      {section === 'Wallets' && managedWallet && <ManagedWallet key={network.id} chainId={network.id}
-        address={String(managedWallet.address)} symbol={network.id === 99901 ? 'HYPE' : 'ETH'}/>}
       {(section === 'Orders' || section === 'Transactions') && <label>Verified wallet <select value={String(address ?? '')}
         disabled={busy || !address} onChange={event => setSelectedAddress(event.target.value)}>
         {!address && <option value="">Verify a wallet on this network first</option>}
@@ -196,6 +203,6 @@ export function UserDesk({ signOut, operator }: { signOut: () => void; operator:
       {section === 'Positions' && <small>Positions appear when an execution service records them for your account.</small>}
       {page?.cursor && <button onClick={() => setCursor(page.cursor)}>Next page</button>}
       {cursor && <button onClick={() => setCursor(undefined)}>First page</button>}
-    </section>}
+    </section>
   </main>
 }

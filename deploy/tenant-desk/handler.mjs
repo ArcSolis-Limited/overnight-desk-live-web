@@ -1,14 +1,13 @@
-import { createSigner } from './kms-signer.mjs'
 import { randomUUID } from 'node:crypto'
-import { createPublicClient, formatEther, getAddress, http, isAddress, isHash, parseEther, verifyMessage } from 'viem'
+import { createPublicClient, getAddress, http, isAddress, isHash, verifyMessage } from 'viem'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
-import { CognitoIdentityProviderClient, AdminDeleteUserCommand, AdminGetUserCommand, AdminListGroupsForUserCommand, ListUsersCommand } from '@aws-sdk/client-cognito-identity-provider'
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminListGroupsForUserCommand, ListUsersCommand } from '@aws-sdk/client-cognito-identity-provider'
 import { KMSClient, CreateKeyCommand, GetPublicKeyCommand } from '@aws-sdk/client-kms'
 import { createPublicKey } from 'node:crypto'
 import { bytesToHex, keccak256 } from 'viem'
 
-const sections = ['wallets', 'risk', 'positions', 'orders', 'transactions', 'portfolio', 'account']
+const sections = ['wallets', 'risk', 'positions', 'orders', 'transactions']
 const chains = new Set([1, 4663, 99901])
 const ownerPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const tableName = process.env.TABLE_NAME
@@ -65,7 +64,7 @@ const store = {
     const result = await db.send(new QueryCommand({
       TableName: tableName, KeyConditionExpression: '#owner = :owner AND begins_with(recordId, :prefix)',
       ExpressionAttributeNames: { '#owner': 'owner' }, ExpressionAttributeValues: { ':owner': owner, ':prefix': section + '#' },
-      Limit: section === 'portfolio' ? 366 : 25, ConsistentRead: true, ScanIndexForward: false,
+      Limit: 25, ConsistentRead: true, ScanIndexForward: false,
       ExclusiveStartKey: cursor ? { owner, recordId: cursor } : undefined,
     }))
     return { records: result.Items ?? [], cursor: result.LastEvaluatedKey?.recordId }
@@ -85,29 +84,6 @@ const store = {
       }
       throw error
     }
-  },
-  async reserveTransfer(owner, recordId, lockId, chainId) {
-    try {
-      await db.send(new TransactWriteCommand({ TransactItems: [
-        { Put: { TableName: tableName, Item: { owner, recordId: lockId, operationId: recordId, chainId },
-          ConditionExpression: 'attribute_not_exists(recordId)' } },
-        { Update: { TableName: tableName, Key: { owner, recordId }, UpdateExpression: 'SET #state = :submitting',
-          ConditionExpression: '#state = :ready AND expiresAt > :now',
-          ExpressionAttributeNames: { '#state': 'state' },
-          ExpressionAttributeValues: { ':submitting': 'preparing', ':ready': 'review', ':now': Math.floor(Date.now() / 1000) } } },
-      ] }))
-    } catch (error) {
-      if (error.name === 'TransactionCanceledException' && error.CancellationReasons?.some(item => item.Code === 'ConditionalCheckFailed')) {
-        throw new RequestError(409, 'A transfer is already in progress or this review expired.')
-      }
-      throw error
-    }
-  },
-  async releaseTransfer(owner, lockId, operationId) {
-    await db.send(new DeleteCommand({
-      TableName: tableName, Key: { owner, recordId: lockId }, ConditionExpression: 'operationId = :operationId',
-      ExpressionAttributeValues: { ':operationId': operationId },
-    }))
   },
   async consumeChallenge(owner, recordId, expiresAfter) {
     await db.send(new UpdateCommand({
@@ -144,7 +120,7 @@ function walletId(chainId, address) {
   return 'wallets#' + chainId + '#' + address.toLowerCase()
 }
 
-export async function chainClient(chainId) {
+async function chainClient(chainId) {
   const url = process.env['RPC_' + chainId]
   if (!url) throw new RequestError(503, 'Transaction verification is unavailable on this network.')
   const client = createPublicClient({ transport: http(url, { timeout: 5000, retryCount: 0 }) })
@@ -153,38 +129,6 @@ export async function chainClient(chainId) {
 }
 
 const services = {
-  async deleteAccount(username) {
-    await cognito.send(new AdminDeleteUserCommand({ UserPoolId: process.env.POOL_ID, Username: username }))
-  },
-  async portfolio(wallets) {
-    const clients = new Map()
-    for (const wallet of wallets) {
-      if (!clients.has(wallet.chainId)) clients.set(wallet.chainId, chainClient(wallet.chainId))
-    }
-    const ids = [...new Set(wallets.map(wallet => wallet.chainId === 99901 ? 'hyperliquid' : 'ethereum'))]
-    const priceUrl = new URL('https://api.coingecko.com/api/v3/simple/price')
-    priceUrl.search = new URLSearchParams({ ids: ids.join(','), vs_currencies: 'usd', include_last_updated_at: 'true' })
-    const response = await fetch(priceUrl, { signal: AbortSignal.timeout(4000) })
-    if (!response.ok) throw new RequestError(503, 'Native asset prices are temporarily unavailable.')
-    const quotes = await response.json()
-    const prices = new Map(ids.map(id => {
-      const price = Number(quotes[id]?.usd)
-      const age = Date.now() / 1000 - Number(quotes[id]?.last_updated_at)
-      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(age) || age > 600) {
-        throw new RequestError(503, 'A current native asset price is unavailable.')
-      }
-      return [id === 'ethereum' ? 'ETH' : 'HYPE', price]
-    }))
-    const balances = await Promise.all(wallets.map(async wallet => {
-      const client = await clients.get(wallet.chainId)
-      const balance = await client.getBalance({ address: wallet.address })
-      const symbol = wallet.chainId === 99901 ? 'HYPE' : 'ETH'
-      return { chainId: wallet.chainId, balance: formatEther(balance), symbol, priceUsd: prices.get(symbol) }
-    }))
-    const total = balances.reduce((sum, asset) => sum + Number(asset.balance) * asset.priceUsd, 0)
-    if (!Number.isFinite(total) || total > Number.MAX_SAFE_INTEGER / 100) throw new RequestError(503, 'Portfolio valuation is unavailable.')
-    return Math.round(total * 100) / 100
-  },
   async account(username) {
     return cognito.send(new AdminGetUserCommand({ UserPoolId: process.env.POOL_ID, Username: username }))
   },
@@ -220,7 +164,7 @@ const services = {
       throw error
     }
   },
-  async createSigner(owner, chainId, managed) {
+  async createSigner(owner, chainId) {
     const accountPolicy = {
       Version: '2012-10-17',
       Statement: [
@@ -231,19 +175,14 @@ const services = {
         { Effect: 'Allow', Principal: { AWS: process.env.PROVISIONER_ARN }, Action: ['kms:GetPublicKey', 'kms:DescribeKey'], Resource: '*' },
       ],
     }
-    if (managed) accountPolicy.Statement.push({
-      Effect: 'Allow', Principal: { AWS: process.env.MANAGED_SIGNER_ARN },
-      Action: ['kms:GetPublicKey', 'kms:Sign'], Resource: '*',
-    })
     const key = await kms.send(new CreateKeyCommand({
       KeySpec: 'ECC_SECG_P256K1', KeyUsage: 'SIGN_VERIFY', Origin: 'AWS_KMS',
-      Description: managed ? 'Overnight Desk managed wallet' : 'Inactive Overnight Desk delegation signer',
+      Description: 'Inactive Overnight Desk delegation signer',
       Policy: JSON.stringify(accountPolicy),
       // Only the configured key administrator may update the policy.
       BypassPolicyLockoutSafetyCheck: true,
       Tags: [{ TagKey: 'OvernightDeskTenant', TagValue: process.env.TABLE_NAME },
-        { TagKey: 'DeskOwner', TagValue: owner }, { TagKey: 'DeskChain', TagValue: String(chainId) },
-      { TagKey: 'DeskMode', TagValue: managed ? 'managed' : 'delegation' }],
+        { TagKey: 'DeskOwner', TagValue: owner }, { TagKey: 'DeskChain', TagValue: String(chainId) }],
     }))
     return key.KeyMetadata.KeyId
   },
@@ -257,11 +196,10 @@ const services = {
 
 export function buildHandlers(data = store, adapters = services) {
   async function ensureSigner(owner, chainId) {
-    const managed = process.env.MANAGED_WALLETS === 'true' && Boolean(process.env['RPC_' + chainId])
-    const recordId = 'wallets#' + (managed ? 'managed#' : 'signer#') + chainId
+    const recordId = 'wallets#signer#' + chainId
     const current = await data.get(owner, recordId)
-    if (current?.state === 'inactive' || current?.state === 'ready') return { chainId, state: current.state }
-    const record = current ?? { chainId, state: 'provisioning', kind: managed ? 'managed-wallet' : 'delegation-signer', createdAt: now() }
+    if (current?.state === 'inactive') return { chainId, state: 'inactive' }
+    const record = current ?? { chainId, state: 'provisioning', kind: 'delegation-signer', createdAt: now() }
     let keyId = current?.keyId
     if (!current) {
       try { await data.write(owner, recordId, record, newRecord) }
@@ -270,7 +208,7 @@ export function buildHandlers(data = store, adapters = services) {
         throw error
       }
       // Reserve first. A failed or ambiguous CreateKey call must never create duplicates.
-      try { keyId = await adapters.createSigner(owner, chainId, managed) }
+      try { keyId = await adapters.createSigner(owner, chainId) }
       catch (error) {
         console.error('Delegation key creation failed', { owner, chainId, name: error.name })
         await data.write(owner, recordId, { ...record, state: 'needs-review' })
@@ -280,9 +218,8 @@ export function buildHandlers(data = store, adapters = services) {
     }
     if (!keyId) return { chainId, state: record.state }
     const signerAddress = await adapters.signerAddress(keyId)
-    const state = managed ? 'ready' : 'inactive'
-    await data.write(owner, recordId, { ...record, keyId, ...(managed ? { address: signerAddress } : { signerAddress }), state })
-    return { chainId, state }
+    await data.write(owner, recordId, { ...record, keyId, signerAddress, state: 'inactive' })
+    return { chainId, state: 'inactive' }
   }
 
   const user = request(async (event, actor) => {
@@ -308,32 +245,6 @@ export function buildHandlers(data = store, adapters = services) {
         return { chainId, state: 'retry' }
       })
       return { signers }
-    }
-    if (input.action === 'delete-account') {
-      requireValue(input.confirmation === 'DELETE', 'Confirm account deletion.')
-      const authTime = Number(actor.auth_time)
-      const age = Date.now() / 1000 - authTime
-      if (!Number.isFinite(authTime) || age < -30 || age > 300) throw new RequestError(403, 'Sign in again before requesting account deletion.')
-      if (await adapters.isAdmin(actor.username)) throw new RequestError(403, 'Operator accounts require administrative review.')
-      if (process.env.MANAGED_WALLETS === 'true') {
-        await data.write(owner, 'account#closure', { state: 'review', createdAt: now() })
-        return { state: 'review' }
-      }
-      await adapters.deleteAccount(actor.username)
-      return { state: 'deleted' }
-    }
-    if (input.action === 'capture-portfolio') {
-      const day = now().slice(0, 10)
-      const recordId = 'portfolio#' + day
-      if (await data.get(owner, recordId)) return { state: 'recorded' }
-      const { records, cursor } = await data.list(owner, 'wallets')
-      if (cursor) throw new RequestError(409, 'Portfolio valuation currently supports up to 25 wallet records.')
-      const wallets = records.filter(item => ['connected-owner', 'managed-wallet'].includes(item.kind) && item.address && process.env['RPC_' + item.chainId])
-      if (!wallets.length) return { state: 'no-wallets' }
-      const totalUsd = await adapters.portfolio(wallets)
-      try { await data.write(owner, recordId, { totalUsd, recordedAt: now() }, newRecord) }
-      catch (error) { if (error.name !== 'ConditionalCheckFailedException') throw error }
-      return { state: 'recorded' }
     }
     const chainId = chainOf(input.chainId)
 
@@ -367,11 +278,7 @@ export function buildHandlers(data = store, adapters = services) {
       await data.linkWallet(owner, id, { address, chainId, verifiedAt: now(), state: 'verified', kind: 'connected-owner' })
       return { address, chainId }
     }
-    const linked = await data.get(owner, id)
-    const managed = linked ? undefined : await data.get(owner, 'wallets#managed#' + chainId)
-    if (!linked && (managed?.address !== address || managed.state !== 'ready')) {
-      throw new RequestError(403, 'This wallet is not available in your desk.')
-    }
+    if (!await data.get(owner, id)) throw new RequestError(403, 'Verify this wallet in your desk first.')
 
     if (input.action === 'save-draft') {
       const token = addressOf(input.token)
@@ -417,113 +324,4 @@ export function buildHandlers(data = store, adapters = services) {
   return { user, admin }
 }
 
-function assertFreshSignIn(actor) {
-  const age = Date.now() / 1000 - Number(actor.auth_time)
-  if (!Number.isFinite(age) || age < -30 || age > 300) throw new RequestError(403, 'Sign in again before authorizing this transfer.')
-}
-
-export function buildTransferHandler(data = store, adapters = {
-  account: services.account, chainClient, createSigner,
-}) {
-  return request(async (event, actor) => {
-    if (event.routeKey !== 'POST /wallet-transfers' || process.env.MANAGED_WALLETS !== 'true') {
-      throw new RequestError(405, 'Managed wallet transfers are unavailable.')
-    }
-    const account = await adapters.account(actor.username)
-    if (!account.Enabled || account.UserAttributes?.find(item => item.Name === 'sub')?.Value !== actor.sub) {
-      throw new RequestError(403, 'Account access is disabled.')
-    }
-    const owner = actor.sub
-    const input = bodyOf(event)
-    const chainId = chainOf(input.chainId)
-    const wallet = await data.get(owner, 'wallets#managed#' + chainId)
-    if (wallet?.state !== 'ready' || typeof wallet.keyId !== 'string') throw new RequestError(403, 'No managed wallet is available on this network.')
-    const from = addressOf(wallet.address)
-    const client = await adapters.chainClient(chainId)
-    const lockId = 'transfer-lock#' + chainId
-
-    if (input.action === 'status') {
-      const lock = await data.get(owner, lockId)
-      if (!lock) return { state: 'ready', balance: formatEther(await client.getBalance({ address: from })) }
-      const operation = await data.get(owner, lock.operationId)
-      if (!operation?.hash) return { state: 'preparing' }
-      try {
-        const receipt = await client.getTransactionReceipt({ hash: operation.hash })
-        const state = receipt.status === 'success' ? 'confirmed' : 'reverted'
-        await data.write(owner, operation.historyId, { chainId, from, to: operation.to, valueWei: operation.valueWei,
-          hash: operation.hash, state, recordedAt: now() })
-        await data.releaseTransfer(owner, lockId, lock.operationId)
-        return { state, hash: operation.hash, balance: formatEther(await client.getBalance({ address: from })) }
-      } catch (error) {
-        if (error.name !== 'TransactionReceiptNotFoundError') throw error
-      }
-      return { state: operation.state, hash: operation.hash }
-    }
-
-    if (!account.UserMFASettingList?.includes('SOFTWARE_TOKEN_MFA')) {
-      throw new RequestError(403, 'Enable authenticator 2FA before authorizing managed wallet transfers.')
-    }
-
-    if (input.action === 'quote') {
-      assertFreshSignIn(actor)
-      if (await data.get(owner, lockId)) throw new RequestError(409, 'A transfer is already in progress on this network.')
-      const to = addressOf(input.to)
-      requireValue(to !== from && typeof input.amount === 'string' && /^\d{1,18}(?:\.\d{1,18})?$/.test(input.amount), 'Enter a valid destination and amount.')
-      const value = parseEther(input.amount)
-      requireValue(value > 0n, 'Enter a positive amount.')
-      const [code, gasPrice, gas, balance] = await Promise.all([
-        client.getCode({ address: to }), client.getGasPrice(), client.estimateGas({ account: from, to, value }),
-        client.getBalance({ address: from, blockTag: 'pending' }),
-      ])
-      requireValue(!code || code === '0x', 'Managed withdrawals support native transfers to wallet addresses.')
-      const fee = gas * gasPrice
-      requireValue(gas <= 100000n && fee <= parseEther('0.05'), 'The estimated network fee exceeds the transfer limit.')
-      requireValue(balance >= value + fee, 'The wallet balance does not cover the amount and network fee.')
-      const quoteId = randomUUID()
-      const expiresAt = Math.floor(Date.now() / 1000) + 90
-      await data.write(owner, 'quote#' + quoteId, { chainId, from, to, valueWei: value.toString(), gas: gas.toString(),
-        gasPrice: gasPrice.toString(), state: 'review', expiresAt }, newRecord)
-      return { quoteId, chainId, from, to, amount: formatEther(value), fee: formatEther(fee), expiresAt }
-    }
-
-    if (input.action !== 'authorize') throw new RequestError(400, 'Unknown wallet transfer action.')
-    assertFreshSignIn(actor)
-    requireValue(typeof input.quoteId === 'string' && ownerPattern.test(input.quoteId), 'Invalid transfer review.')
-    const operationId = 'quote#' + input.quoteId
-    const quote = await data.get(owner, operationId)
-    requireValue(quote?.state === 'review' && quote.chainId === chainId && quote.from === from, 'This transfer review is unavailable.')
-    await data.reserveTransfer(owner, operationId, lockId, chainId)
-    let broadcastMayHaveStarted = false
-    try {
-      const value = BigInt(quote.valueWei)
-      const gas = BigInt(quote.gas)
-      const gasPrice = BigInt(quote.gasPrice)
-      const balance = await client.getBalance({ address: from, blockTag: 'pending' })
-      requireValue(balance >= value + gas * gasPrice, 'The wallet balance changed. Request a new review.')
-      const code = await client.getCode({ address: quote.to })
-      requireValue(!code || code === '0x', 'The destination changed. Request a new review.')
-      const signer = await adapters.createSigner(wallet.keyId)
-      if (signer.address !== from) throw new Error('Managed wallet address mismatch')
-      const nonce = await client.getTransactionCount({ address: from, blockTag: 'pending' })
-      const raw = await signer.sign({ type: 'legacy', chainId, nonce, gas, gasPrice, to: quote.to, value })
-      const hash = keccak256(raw)
-      const historyId = 'transactions#' + chainId + '#' + hash
-      const { expiresAt, ...durable } = quote
-      await data.write(owner, operationId, { ...durable, historyId, hash, state: 'broadcasting' })
-      await data.write(owner, historyId, { chainId, from, to: quote.to, valueWei: quote.valueWei, hash, state: 'broadcasting', recordedAt: now() })
-      broadcastMayHaveStarted = true
-      const returnedHash = await client.sendRawTransaction({ serializedTransaction: raw })
-      if (returnedHash.toLowerCase() !== hash.toLowerCase()) throw new Error('Broadcast hash mismatch')
-      await data.write(owner, operationId, { ...durable, historyId, hash, state: 'submitted' })
-      await data.write(owner, historyId, { chainId, from, to: quote.to, valueWei: quote.valueWei, hash, state: 'submitted', recordedAt: now() })
-      return { hash, state: 'submitted' }
-    } catch (error) {
-      if (broadcastMayHaveStarted) throw new RequestError(503, 'Broadcast result is uncertain. Check transfer status before retrying.')
-      await data.releaseTransfer(owner, lockId, operationId)
-      throw error
-    }
-  })
-}
-
 export const { user, admin } = buildHandlers()
-export const transfer = buildTransferHandler()
