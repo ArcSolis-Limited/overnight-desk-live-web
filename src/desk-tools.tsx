@@ -129,36 +129,20 @@ function aggregate(candles: Candle[], interval: number): Candle[] {
   return [...grouped.values()]
 }
 
-/** Pool info display showing age, fee, tickSpacing, and stage reason */
-function PoolInfoPanel({ pool, stage }: { pool?: Pool; stage?: string }) {
-  const ageInfo = formatPoolAge(pool?.createdAt)
-  const feeBps = pool?.feeBps ?? deriveFeeFromName(pool?.name ?? '')
-  const tickSpacing = pool?.tickSpacing
-  
-  return <div className="pool-info-strip">
-    <div className="pool-info-item">
-      <span className="pool-info-label">Age</span>
-      <span className={'pool-info-value' + (!ageInfo.isReady ? ' warn' : '')}>
-        {ageInfo.isReady ? '✓ ready' : ageInfo.text}
-      </span>
-    </div>
-    <div className="pool-info-item">
-      <span className="pool-info-label">Fee</span>
-      <span className="pool-info-value">{formatFeeBps(feeBps)}</span>
-    </div>
-    {tickSpacing && <div className="pool-info-item">
-      <span className="pool-info-label">Tick spacing</span>
-      <span className="pool-info-value">{tickSpacing}</span>
-    </div>}
-    {stage && <div className="pool-info-item">
-      <span className="pool-info-label">Status</span>
-      <span className={'pool-info-value' + (stage !== 'running' ? ' warn' : '')}>
-        {stage === 'running' ? 'Trading' : stage}
-      </span>
-    </div>}
-    {!ageInfo.isReady && ageInfo.qualifiesIn && <div className="pool-info-countdown">
-      {ageInfo.qualifiesIn}
-    </div>}
+function PoolInfoPanel({ pool }: { pool: Pool }) {
+  const ageInfo = formatPoolAge(pool.createdAt)
+  const feeBps = pool.feeBps ?? deriveFeeFromName(pool.name)
+
+  return <div className="chart-readouts chart-pool-info" aria-label="Pool details">
+    <span><small>Age</small><strong className={ageInfo.isReady ? 'ready' : 'warn'}>
+      {ageInfo.isReady ? '✓ Ready' : ageInfo.text}
+    </strong></span>
+    <span><small>Fee</small><strong>{formatFeeBps(feeBps)}</strong></span>
+    {Boolean(pool.tickSpacing) && <span><small>Tick spacing</small><strong>{pool.tickSpacing}</strong></span>}
+    {pool.stage && <span><small>Status</small><strong className={pool.stage !== 'running' ? 'warn' : undefined}>
+      {pool.stage === 'running' ? 'Trading' : pool.stage}
+    </strong></span>}
+    {!ageInfo.isReady && ageInfo.qualifiesIn && <strong className="chart-countdown">{ageInfo.qualifiesIn}</strong>}
   </div>
 }
 
@@ -198,41 +182,34 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
   const label = measure === 'cap' ? 'Market cap' : 'Price'
   
   return <ResizableCard className="panel chart-card" id="chart" resizeId="chart" minHeight={245}>
-    <div className="chart-summary">
-      <div className="chart-identity">
-        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label}/>
-        <div><h1>{pool?.symbol || pool?.name || chain.label}</h1>
-          <span>{pool?.symbol && pool.name !== pool.symbol ? pool.name : chain.label}</span>
-        </div>
+    <h1 className="sr-only">{pool?.name ?? chain.label}</h1>
+    <div className="chart-toolbar" role="region" aria-label="Chart controls">
+      <div className="chart-pool-picker">
+        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
+        <select aria-label="Chart pool" title={pool?.name} value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
+          {pools.length ? pools.map(item => {
+            const ageInfo = formatPoolAge(item.createdAt)
+            return <option key={item.pool} value={item.pool}>{item.name}{!ageInfo.isReady ? ` (${ageInfo.text})` : ''}</option>
+          }) : <option value="">No pools</option>}
+        </select>
       </div>
-      <div className="chart-metrics">
+      <div className="chart-readouts chart-metrics" aria-label="Market metrics">
         <span><small>{label}</small><strong>{headline ? (measure === 'cap' ? compactUSD : price).format(headline) : '—'}</strong></span>
         {pool && <><span><small>Liquidity</small><strong>{compactUSD.format(pool.liquidity)}</strong></span>
           <span><small>5m buys / sells</small><strong>{pool.buys ?? '—'} / {pool.sells ?? '—'}</strong></span></>}
       </div>
-      <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
-    </div>
-    <PoolInfoPanel pool={pool} stage={pool?.stage}/>
-    <div className="chart-toolbar">
-      <div className="chart-pool-picker">
-        <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
-        <select aria-label="Chart pool" value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
-        {pools.length ? pools.map(item => {
-          const ageInfo = formatPoolAge(item.createdAt)
-          return <option key={item.pool} value={item.pool}>
-            {item.name} {!ageInfo.isReady ? `(${ageInfo.text})` : ''}
-          </option>
-        }) : <option value="">No pools</option>}
-        </select>
-      </div>
-      <div role="group" aria-label="Candle interval">
-        {[5, 15, 30, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
-          {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
-      </div>
-      <div role="group" aria-label="Market display" className="measure-control"
-        title={measure === 'cap' ? 'Historical market cap estimated using current circulating supply, where available' : 'Token price in USD'}>
-        <Button aria-pressed={measure === 'price'} onClick={() => setMeasure('price')}>Price</Button>
-        <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
+      {pool && <PoolInfoPanel pool={pool}/>}
+      <div className="chart-actions">
+        <div className="chart-segments" role="group" aria-label="Candle interval">
+          {[5, 15, 30, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
+            {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
+        </div>
+        <div className="chart-segments" role="group" aria-label="Market display"
+          title={measure === 'cap' ? 'Historical market cap estimated using current circulating supply, where available' : 'Token price in USD'}>
+          <Button aria-pressed={measure === 'price'} onClick={() => setMeasure('price')}>Price</Button>
+          <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
+        </div>
+        <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
     {ready && measure === 'cap' && cap === null && <p>Market cap unavailable · chart shows price.</p>}
