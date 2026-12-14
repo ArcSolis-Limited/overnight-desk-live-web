@@ -1,0 +1,71 @@
+.desk-layout *, .desk-theme-dialog { scrollbar-width: none; }
+.desk-layout *::-webkit-scrollbar, .desk-theme-dialog::-webkit-scrollbar { display: none; }
+
+.desk-workspace-inner {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.desk-workspace-inner > .notice { margin: 4px 8px; }
+.desk-panes { flex: 1 1 0; min-height: 0; background: var(--background); }
+.desk-market-panes { height: 100%; }
+.desk-panes .resizable-card {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  height: 100% !important;
+}
+.desk-panes .panel-grip { display: none; }
+.desk-panes .chart-card .resizable-card-body { height: 100%; }
+.desk-panes .trade-scroll { overflow: auto; max-height: none; }
+.desk-control-pane { height: 100%; overflow: auto; background: var(--surface); }
+.desk-panes .desk-control-pane .resizable-card { height: auto !important; }
+.desk-control-pane > section + section { border-top: 1px solid var(--line) !important; }
+.desk-divider {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  background: var(--line);
+}
+.desk-divider[aria-orientation=vertical] { width: 3px; }
+.desk-divider[aria-orientation=horizontal] { height: 3px; }
+.desk-divider:hover, .desk-divider:focus-visible, .desk-divider[data-separator=active] { background: var(--accent); }
+.desk-divider:focus-visible { outline-offset: 0; }
+.desk-theme-launch { padding: 2px 7px; font-size: .75rem; }
+.desk-theme-dialog {
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(680px, calc(100dvh - 28px));
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  color: var(--text);
+  background: var(--surface);
+}
+.desk-theme-dialog::backdrop { background: rgb(5 13 23 / 48%); backdrop-filter: blur(6px); }
+.desk-theme-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.desk-theme-dialog h2 { margin: 0; font-size: 1rem; }
+.desk-theme-dialog p { color: var(--muted); font-size: .8rem; }
+.desk-color-fields { display: grid; gap: 1px; margin: 12px 0; }
+.desk-color-fields label {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; min-height: 34px; border-bottom: 1px solid var(--line); font-size: .85rem;
+}
+.desk-color-fields input { width: 42px; height: 26px; border: 0; background: transparent; cursor: pointer; }
+
+@media (max-width: 750px) {
+  .desk-workspace-inner { height: auto; display: block; }
+  .desk-panes, .desk-market-panes { display: block !important; overflow: visible !important; height: auto !important; }
+  .desk-panes [data-panel] { overflow: visible !important; }
+  .desk-panes .desk-divider { display: none; }
+  .desk-panes .resizable-card { height: auto !important; border-bottom: 1px solid var(--line); }
+  .desk-panes .chart-card .resizable-card-body { height: clamp(280px, 51dvh, 450px); }
+  .desk-panes .trade-scroll { max-height: 280px; }
+  .desk-control-pane { height: auto; }
+}
+.desk-panes .chart-card.resizable-card .resizable-card-body { height: 100%; }
+.desk-theme-dialog > button + button { margin-inline-start: 6px; }
+@media (max-width: 750px) {
+  .desk-panes .chart-card.resizable-card .resizable-card-body { height: clamp(280px, 51dvh, 450px); }
+}
