@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { confirmSignIn, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 
 export function OperatorLogin({ children }: { children: (logout: () => void) => ReactNode }) {
+  const [showSignIn, setShowSignIn] = useState(false)
   const [invite, setInvite] = useState(false)
   const [visible, setVisible] = useState(false)
   const [privateEntry, setPrivateEntry] = useState(false)
@@ -50,7 +51,7 @@ export function OperatorLogin({ children }: { children: (logout: () => void) => 
   }
   if (!ready) return <main className="shell offline">Checking session…</main>
   if (loggedIn) return children(() => {
-    void signOut().then(() => { setLoggedIn(false); setInvite(false); reset() })
+    void signOut().then(() => { setLoggedIn(false); setShowSignIn(false); setInvite(false); reset() })
   })
   const initial = step === 'SIGN_IN'
   const password = initial || step === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED'
@@ -80,7 +81,8 @@ export function OperatorLogin({ children }: { children: (logout: () => void) => 
           </div>)}
         </div>
       </div>
-      <form onSubmit={submit} key={step}>
+      {showSignIn ? <form onSubmit={submit} key={step}>
+        <button type="button" disabled={busy} onClick={() => { reset(); setInvite(false); setShowSignIn(false) }}>← Back</button>
         <h1>{title}</h1>
         <p>{initial ? invite ? 'Enter your invited email and temporary password.' : 'Sign in to Overnight Desk Live.' :
           password ? 'Create a new password for your desk.' : setupUri ? 'Add Overnight Desk as a time-based account, then enter the six-digit code.' : 'Enter the six-digit code from your authenticator.'}</p>
@@ -111,7 +113,10 @@ export function OperatorLogin({ children }: { children: (logout: () => void) => 
             {initial ? invite ? 'Sign in' : 'Sign up' : 'Start over'}
           </button>
         </footer>
-      </form>
+      </form> : <div className="operator-landing">
+        <h1>Overnight Desk Live</h1>
+        <button type="button" className="operator-submit" onClick={() => setShowSignIn(true)}>Sign in <span>→</span></button>
+      </div>}
     </div>
   </main>
 }
