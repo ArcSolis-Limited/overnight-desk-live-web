@@ -2,7 +2,7 @@ import './operator-login.css'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { confirmSignIn, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 
-export function OperatorLogin({ children }: { children: (logout: () => void) => ReactNode }) {
+export function OperatorLogin({ children, guest }: { children: (logout: () => void) => ReactNode; guest: (signIn: () => void) => ReactNode }) {
   const [showSignIn, setShowSignIn] = useState(false)
   const [invite, setInvite] = useState(false)
   const [visible, setVisible] = useState(false)
@@ -53,6 +53,7 @@ export function OperatorLogin({ children }: { children: (logout: () => void) => 
   if (loggedIn) return children(() => {
     void signOut().then(() => { setLoggedIn(false); setShowSignIn(false); setInvite(false); reset() })
   })
+  if (!showSignIn) return guest(() => setShowSignIn(true))
   const initial = step === 'SIGN_IN'
   const password = initial || step === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED'
   const title = initial ? invite ? 'Set up your account' : 'Welcome back' :
@@ -81,7 +82,7 @@ export function OperatorLogin({ children }: { children: (logout: () => void) => 
           </div>)}
         </div>
       </div>
-      {showSignIn ? <form onSubmit={submit} key={step}>
+      <form onSubmit={submit} key={step}>
         <button type="button" disabled={busy} onClick={() => { reset(); setInvite(false); setShowSignIn(false) }}>← Back</button>
         <h1>{title}</h1>
         <p>{initial ? invite ? 'Enter your invited email and temporary password.' : 'Sign in to Overnight Desk Live.' :
@@ -113,10 +114,7 @@ export function OperatorLogin({ children }: { children: (logout: () => void) => 
             {initial ? invite ? 'Sign in' : 'Sign up' : 'Start over'}
           </button>
         </footer>
-      </form> : <div className="operator-landing">
-        <h1>Overnight Desk Live</h1>
-        <button type="button" className="operator-submit" onClick={() => setShowSignIn(true)}>Sign in <span>→</span></button>
-      </div>}
+      </form>
     </div>
   </main>
 }

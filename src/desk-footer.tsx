@@ -63,8 +63,8 @@ function usePortfolio(wallet: string | undefined, position: Position | null) {
   return quote && quote.address === address && quote.positionPool === positionPool ? quote.value : undefined
 }
 
-export function DeskFooter({ wallet, position, walletOpen, walletButton, openWallet, status, telemetry, appearance }: {
-  wallet?: string; position: Position | null; walletOpen: boolean
+export function DeskFooter({ marketOnly, wallet, position, walletOpen, walletButton, openWallet, status, telemetry, appearance }: {
+  marketOnly?: boolean; wallet?: string; position: Position | null; walletOpen: boolean
   status: string; telemetry: ReactNode; appearance: ReactNode
   walletButton: RefObject<HTMLButtonElement>; openWallet: () => void
 }) {
@@ -75,7 +75,7 @@ export function DeskFooter({ wallet, position, walletOpen, walletButton, openWal
 
   return <footer className="desk-footer">
     <div className="shell desk-footer-inner">
-      <div className="pill portfolio-pill" title={portfolioLabel + ' · ' + description}>
+      {!marketOnly && <><div className="pill portfolio-pill" title={portfolioLabel + ' · ' + description}>
         <span>Portfolio</span><output aria-label={portfolioLabel + ' · ' + description}>{value}</output>
       </div>
       <Button ref={walletButton} type="button" className="wallet-launch" aria-expanded={walletOpen}
@@ -85,7 +85,7 @@ export function DeskFooter({ wallet, position, walletOpen, walletButton, openWal
           <path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a2 2 0 0 1 2 2v2m0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6m19 6h-5a2 2 0 1 0 0 4h5v-4Z"/>
         </svg>
         Wallets
-      </Button>
+      </Button></>}
       {appearance}
       <div className="footer-health">
         {telemetry}

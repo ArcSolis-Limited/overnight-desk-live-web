@@ -44,7 +44,7 @@
 .asleep i {animation:none; transform:scaleY(.14)}
 @keyframes night-blink {0%,43%,47%,100% {transform:scaleY(1)} 45% {transform:scaleY(.1)}}
 @keyframes night-float {50% {transform:translateY(-10px) rotate(3deg)}}
-.operator-card form,.operator-landing {align-self:center; padding:42px clamp(26px,5vw,72px); min-width:0; font-size:14px}
+.operator-card form {align-self:center; padding:42px clamp(26px,5vw,72px); min-width:0; font-size:14px}
 .operator-card h1 {font-weight:550; letter-spacing:-.05em; font-size:clamp(30px,3vw,39px); line-height:1.1; margin:0}
 .operator-card p,.operator-card footer {color:#b6c7db; margin:12px 0 30px; line-height:1.55}
 .operator-card label {display:block; margin-top:20px; font-weight:500}
@@ -67,7 +67,7 @@
   .night-scene {min-height:180px}
   .night-crew {width:45%; left:30%; bottom:7%}
   .night-moon {width:12%; left:79%}
-  .operator-card form,.operator-landing {padding:28px 14px 16px}
+  .operator-card form {padding:28px 14px 16px}
 }
 @media(prefers-reduced-motion:reduce) {
   .night-crew>div,.night-face i {animation:none}
