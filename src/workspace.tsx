@@ -165,8 +165,8 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
   </ResizableCard>
 }
 
-export function TradePanel({ pool, pools, market, position, pending, activity, mode, wallet, chain, measure, onSelectPool }: {
-  pool?: Pool; pools?: Pool[]; market?: { trades: Trade[]; checkedAt: string }; position: Position | null;
+export function TradePanel({ marketOnly, pool, pools, market, position, pending, activity, mode, wallet, chain, measure, onSelectPool }: {
+  marketOnly?: boolean; pool?: Pool; pools?: Pool[]; market?: { trades: Trade[]; checkedAt: string }; position: Position | null;
   pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; chain: Chain; measure: Measure
   onSelectPool?: (pool: string) => void
 }) {
@@ -179,7 +179,7 @@ export function TradePanel({ pool, pools, market, position, pending, activity, m
   return <ResizableCard resizeId="trades" className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
-        {(['trades', 'positions', 'orders', 'activity', 'pools'] as const).map(value =>
+        {(['trades', 'positions', 'orders', 'activity', 'pools'] as const).filter(value => !marketOnly || value === 'trades' || value === 'pools').map(value =>
           <Button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</Button>)}
       </div>
       {tab === 'trades' && <div className="trade-filters" aria-label="Trade filter">
