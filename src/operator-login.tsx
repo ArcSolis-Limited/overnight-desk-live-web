@@ -1,9 +1,10 @@
+import { PasswordRecovery } from './password-recovery'
 import './operator-login.css'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { confirmSignIn, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 
-export function OperatorLogin({ children, guest }: { children: (logout: () => void) => ReactNode; guest: (signIn: () => void) => ReactNode }) {
-  const [showSignIn, setShowSignIn] = useState(false)
+export function OperatorLogin({ children }: { children: (logout: () => void) => ReactNode }) {
+  const [recovering, setRecovering] = useState(false)
   const [invite, setInvite] = useState(false)
   const [visible, setVisible] = useState(false)
   const [privateEntry, setPrivateEntry] = useState(false)
@@ -51,9 +52,8 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
   }
   if (!ready) return <main className="shell offline">Checking session…</main>
   if (loggedIn) return children(() => {
-    void signOut().then(() => { setLoggedIn(false); setShowSignIn(false); setInvite(false); reset() })
+    void signOut().then(() => { setLoggedIn(false); setInvite(false); reset() })
   })
-  if (!showSignIn) return guest(() => setShowSignIn(true))
   const initial = step === 'SIGN_IN'
   const password = initial || step === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED'
   const title = initial ? invite ? 'Set up your account' : 'Welcome back' :
@@ -82,8 +82,7 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
           </div>)}
         </div>
       </div>
-      <form onSubmit={submit} key={step}>
-        <button type="button" disabled={busy} onClick={() => { reset(); setInvite(false); setShowSignIn(false) }}>← Back</button>
+      {recovering ? <PasswordRecovery initialEmail={email} onBack={() => setRecovering(false)}/> : <form onSubmit={submit} key={step}>
         <h1>{title}</h1>
         <p>{initial ? invite ? 'Enter your invited email and temporary password.' : 'Sign in to Overnight Desk Live.' :
           password ? 'Create a new password for your desk.' : setupUri ? 'Add Overnight Desk as a time-based account, then enter the six-digit code.' : 'Enter the six-digit code from your authenticator.'}</p>
@@ -109,12 +108,15 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
         </div>
         {error && <p role="alert">{error}</p>}
         <button className="operator-submit" disabled={busy}>{busy ? 'Please wait…' : initial && !invite ? 'Sign in' : 'Continue'} <span>→</span></button>
+        {initial && !invite && <button type="button" className="operator-reset" disabled={busy} onClick={() => {
+          reset(); setRecovering(true)
+        }}>Forgot password?</button>}
         <footer>{initial && (invite ? 'Already set up? ' : 'Have an invitation? ')}
           <button type="button" disabled={busy} onClick={() => { reset(); if (initial) setInvite(!invite) }}>
             {initial ? invite ? 'Sign in' : 'Sign up' : 'Start over'}
           </button>
         </footer>
-      </form>
+      </form>}
     </div>
   </main>
 }
