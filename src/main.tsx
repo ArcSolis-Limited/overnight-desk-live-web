@@ -105,7 +105,7 @@ function Brand() {
   return <a className="brand" href="#" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
 }
 
-function Dashboard({ signOut }: { signOut: () => void }) {
+function Dashboard({ authenticated, canOperate = authenticated, onAuth }: { authenticated: boolean; canOperate?: boolean; onAuth: () => void }) {
   const { theme, preference, choose } = useTheme()
   const columnGroup = useGroupRef()
   const rowGroup = useGroupRef()
@@ -194,6 +194,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const [version, refresh] = useState(0)
 
   useEffect(() => {
+    if (!canOperate) return
     let stale = false
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
@@ -224,7 +225,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     }
     void poll()
     return () => { stale = true; clearTimeout(timer) }
-  }, [version, workerKey, chain.label, reportHealth])
+  }, [canOperate, version, workerKey, chain.label, reportHealth])
 
   useEffect(() => {
     if (!needsPublicPools) return
@@ -398,8 +399,8 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
-      {import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
-      <a href="?page=wallets">Wallets</a>
+      {authenticated && import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
+      {authenticated && <a href="?page=wallets">Wallets</a>}
       <NotificationMenu watchControl={pool && <button type="button" onClick={() => {
         const next = watched.includes(detailsKey) ? watched.filter(key => key !== detailsKey) : [...watched, detailsKey]
         previousLiquidity.current.delete(detailsKey)
@@ -407,7 +408,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
         writePreference('overnight-watched-pools', JSON.stringify(next))
       }}>{watched.includes(detailsKey) ? 'Unwatch' : 'Watch'} {pool.name}</button>}/>
       <ThemeSwitcher value={preference} onChange={choose}/>
-      <button onClick={signOut}>Sign out</button>
+      <button onClick={onAuth}>{authenticated ? 'Sign out' : 'Sign in'}</button>
     </div></div></header>
     <main className="desk-scroll desk-workspace"><div className="desk-workspace-inner">
       {error && <p className="notice" role="status">{error}</p>}
@@ -420,10 +421,10 @@ function Dashboard({ signOut }: { signOut: () => void }) {
             trades={marketTrades?.trades}
             stale={Boolean(!cachedCandles && currentDetails?.candlesFailed)}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
-            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel pool={pool} pools={visiblePools} market={marketTrades}
+            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel marketOnly={!canOperate} pool={pool} pools={visiblePools} market={marketTrades}
             position={position} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
-            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={<>
+            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={canOperate && <>
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
             wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
           {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
@@ -431,14 +432,14 @@ function Dashboard({ signOut }: { signOut: () => void }) {
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/></div>
         </>}/>
     </div></main>
-    <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
-      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={status} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+    <DeskFooter marketOnly={!canOperate} wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
+      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={canOperate ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
       walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
-    <WalletFloat theme={theme} registerLock={registerWalletLock}
+    {canOperate && <WalletFloat theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
       saveWithdrawal={saveWithdrawalDraft} readWithdrawal={readWithdrawal}
-      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={text => alert('wallet', text, { kind: 'success' })}/>
+      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={text => alert('wallet', text, { kind: 'success' })}/>}
   </div>
 }
 
@@ -468,12 +469,12 @@ function SignedInDesk({ signOut }: { signOut: () => void }) {
     <p role="status">{error || 'Opening your desk…'}</p>{error && <button onClick={signOut}>Sign out</button>}
   </main>
   if (page === 'wallets') return <Wallets signOut={signOut} operator={operator}/>
-  if (!operator || page === 'desk') return <UserDesk signOut={signOut} operator={operator}/>
-  return <Dashboard signOut={signOut}/>
+  if (page === 'desk') return <UserDesk signOut={signOut} operator={operator}/>
+  return <Dashboard authenticated canOperate={operator} onAuth={signOut}/>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <OperatorLogin>{signOut => {
+  {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
     const endSession = () => { clearNotificationHistory(); signOut() }
     return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
   }}</OperatorLogin> :

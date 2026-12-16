@@ -11,10 +11,6 @@ Parameters:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
-  ManagedWallets:
-    Type: String
-    AllowedValues: ['true', 'false']
-    Default: 'false'
   KeyAdminArn:
     Type: String
     Default: ''
@@ -72,7 +68,7 @@ Resources:
                 Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
                 Resource: !GetAtt DeskRecords.Arn
               - Effect: Allow
-                Action: [cognito-idp:AdminGetUser, cognito-idp:AdminListGroupsForUser, cognito-idp:AdminDeleteUser]
+                Action: cognito-idp:AdminGetUser
                 Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${PoolId}
         - !If
           - CreateSignerKeys
@@ -102,33 +98,6 @@ Resources:
                     StringEquals:
                       aws:ResourceTag/OvernightDeskTenant: !Ref DeskRecords
           - !Ref AWS::NoValue
-  TransferRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: 'sts:AssumeRole'}
-      ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-      Policies:
-        - PolicyName: AuthorizedManagedWalletTransfer
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
-                Resource: !GetAtt DeskRecords.Arn
-              - Effect: Allow
-                Action: cognito-idp:AdminGetUser
-                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${PoolId}
-              - Effect: Allow
-                Action: [kms:GetPublicKey, kms:Sign]
-                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/OvernightDeskTenant: !Ref DeskRecords
-                    aws:ResourceTag/DeskMode: managed
   AdminRole:
     Type: AWS::IAM::Role
     Properties:
@@ -162,28 +131,8 @@ Resources:
           POOL_ID: !Ref PoolId
           CLIENT_ID: !Ref ClientId
           PROVISION_SIGNERS: !Ref ProvisionSigners
-          MANAGED_WALLETS: !Ref ManagedWallets
-          MANAGED_SIGNER_ARN: !GetAtt TransferRole.Arn
           KEY_ADMIN_ARN: !Ref KeyAdminArn
           PROVISIONER_ARN: !GetAtt UserRole.Arn
-          RPC_1: !Ref EthereumRpc
-          RPC_4663: !Ref RobinhoodRpc
-          RPC_99901: !Ref ElysiumRpc
-  TransferHandler:
-    Type: AWS::Lambda::Function
-    Properties:
-      Runtime: nodejs22.x
-      Handler: handler.transfer
-      Timeout: 26
-      MemorySize: 256
-      Role: !GetAtt TransferRole.Arn
-      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
-      Environment:
-        Variables:
-          TABLE_NAME: !Ref DeskRecords
-          POOL_ID: !Ref PoolId
-          CLIENT_ID: !Ref ClientId
-          MANAGED_WALLETS: !Ref ManagedWallets
           RPC_1: !Ref EthereumRpc
           RPC_4663: !Ref RobinhoodRpc
           RPC_99901: !Ref ElysiumRpc
@@ -235,14 +184,6 @@ Resources:
       IntegrationUri: !GetAtt UserHandler.Arn
       PayloadFormatVersion: '2.0'
       TimeoutInMillis: 18000
-  TransferIntegration:
-    Type: AWS::ApiGatewayV2::Integration
-    Properties:
-      ApiId: !Ref Api
-      IntegrationType: AWS_PROXY
-      IntegrationUri: !GetAtt TransferHandler.Arn
-      PayloadFormatVersion: '2.0'
-      TimeoutInMillis: 27000
   AdminIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
@@ -266,14 +207,6 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref Auth
       Target: !Sub integrations/${UserIntegration}
-  WriteTransfer:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref Api
-      RouteKey: POST /wallet-transfers
-      AuthorizationType: JWT
-      AuthorizerId: !Ref Auth
-      Target: !Sub integrations/${TransferIntegration}
   ReadAdminDesk:
     Type: AWS::ApiGatewayV2::Route
     Properties:
@@ -297,13 +230,6 @@ Resources:
       FunctionName: !Ref UserHandler
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/desk
-  InvokeTransfer:
-    Type: AWS::Lambda::Permission
-    Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref TransferHandler
-      Principal: apigateway.amazonaws.com
-      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/POST/wallet-transfers
   InvokeAdmin:
     Type: AWS::Lambda::Permission
     Properties:
