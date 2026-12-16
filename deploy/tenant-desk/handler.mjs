@@ -336,10 +336,23 @@ export function buildHandlers(data = store, adapters = services) {
     const input = bodyOf(event)
     if (input.action === 'initialize-signers') {
       if (process.env.PROVISION_SIGNERS !== 'true') return { signers: [] }
-      const results = await Promise.allSettled([...chains].map(chainId => ensureSigner(owner, chainId)))
+      const chainIds = [...chains]
+      const initial = await Promise.allSettled(chainIds.map(chainId => ensureSigner(owner, chainId)))
+      const byChain = new Map(chainIds.map((chainId, index) => [chainId, initial[index]]))
+      // Concurrent first sign-ins can all observe the shared provisioning record.
+      // Retry until every chain has its wallet record or needs review.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const pending = [...byChain.entries()].filter(([, result]) => result.status === 'rejected' ||
+          (result.status === 'fulfilled' && ['provisioning', 'retry'].includes(result.value.state)))
+        if (pending.length === 0) break
+        const next = await Promise.allSettled(pending.map(([chainId]) => ensureSigner(owner, chainId)))
+        pending.forEach(([chainId], index) => byChain.set(chainId, next[index]))
+      }
+      const results = chainIds.map(chainId => byChain.get(chainId))
+
       const signers = results.map((result, index) => {
         if (result.status === 'fulfilled') return result.value
-        const chainId = [...chains][index]
+        const chainId = chainIds[index]
         console.error('Delegation signer setup interrupted', { owner, chainId, name: result.reason?.name })
         return { chainId, state: 'retry' }
       })
