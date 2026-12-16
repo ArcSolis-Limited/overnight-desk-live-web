@@ -1,0 +1,427 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AppSync API for Overnight Desk Live
+Parameters:
+  OperatorPoolId:
+    Type: String
+  OperatorClientId:
+    Type: String
+  ApiName:
+    Type: String
+  StatusTableName:
+    Type: String
+Resources:
+  DeskApi:
+    Type: AWS::AppSync::GraphQLApi
+    Properties:
+      Name: !Ref ApiName
+      AuthenticationType: AMAZON_COGNITO_USER_POOLS
+      UserPoolConfig:
+        UserPoolId: !Ref OperatorPoolId
+        AwsRegion: !Ref AWS::Region
+        DefaultAction: DENY
+        AppIdClientRegex: !Ref OperatorClientId
+      XrayEnabled: false
+  DeskSchema:
+    Type: AWS::AppSync::GraphQLSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      Definition: |
+        type Query {
+          robinhoodStatus: String @aws_auth(cognito_groups: ["SuperUsers"])
+          robinhoodRisk: RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          getStatus(key: String!): String @aws_auth(cognito_groups: ["SuperUsers"])
+          getRisk(key: String!): RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          listWithdrawals(limit: Int = 20): [WithdrawalStatus!]! @aws_auth(cognito_groups: ["SuperUsers"])
+          readWithdrawal(id: ID!): WithdrawalStatus @aws_auth(cognito_groups: ["SuperUsers"])
+          elysiumWorker: WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
+          worker(chain: String!): WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
+        }
+        enum WithdrawalChain {
+          ROBINHOOD
+          ETHEREUM
+          ELYSIUM
+        }
+        type RiskSettings {
+          sizeBps: Int
+          liquidityUsd: Int!
+          takeProfitBps: Int!
+          paused: Boolean!
+          revision: String!
+        }
+        input RiskUpdate {
+          sizeBps: Int
+          liquidityUsd: Int!
+          takeProfitBps: Int!
+          paused: Boolean!
+          revision: String!
+        }
+        type WithdrawalStatus {
+          id: String!
+          chain: WithdrawalChain!
+          amount: String!
+          destination: String!
+          status: String!
+          requestedAt: String!
+          updatedAt: String!
+          txHash: String
+          error: String
+        }
+        input WithdrawalRequest {
+          chain: WithdrawalChain!
+          amount: String!
+          destination: String!
+          requestedAt: String!
+        }
+        type WorkerControl {
+          enabled: Boolean!
+          running: Boolean
+          updatedAt: String
+          message: String
+        }
+        type Mutation {
+          saveRobinhoodRisk(settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          saveRisk(key: String!, settings: RiskUpdate!): RiskSettings @aws_auth(cognito_groups: ["SuperUsers"])
+          requestWithdrawal(withdrawal: WithdrawalRequest!): WithdrawalStatus @aws_auth(cognito_groups: ["SuperUsers"])
+          setElysiumWorker(enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
+          setWorker(chain: String!, enabled: Boolean!): WorkerControl @aws_auth(cognito_groups: ["SuperUsers"])
+        }
+        schema { query: Query mutation: Mutation }
+  DeskReader:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: appsync.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/${DeskApi.ApiId}
+      Policies:
+        - PolicyName: ReadRobinhoodSnapshot
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}
+  DeskStatusSource:
+    Type: AWS::AppSync::DataSource
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      Name: DeskStatus
+      Type: AMAZON_DYNAMODB
+      ServiceRoleArn: !GetAtt DeskReader.Arn
+      DynamoDBConfig:
+        AwsRegion: !Ref AWS::Region
+        TableName: ${StatusTableName}
+  DeskResolver:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: robinhoodStatus
+      DataSourceName: !GetAtt DeskStatusSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request() {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: 'robinhood' }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Desk snapshot unavailable');
+          return ctx.result && ctx.result.snapshot ? ctx.result.snapshot : null;
+        }
+  RiskReaderWriter:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: appsync.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/${DeskApi.ApiId}
+      Policies:
+        - PolicyName: OnlyRobinhoodRisk
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}
+  WithdrawalReaderWriter:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: appsync.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/${DeskApi.ApiId}
+      Policies:
+        - PolicyName: WithdrawalTable
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Scan
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/overnight-desk-live-withdrawals
+  RiskSource:
+    Type: AWS::AppSync::DataSource
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      Name: DeskRisk
+      Type: AMAZON_DYNAMODB
+      ServiceRoleArn: !GetAtt RiskReaderWriter.Arn
+      DynamoDBConfig:
+        AwsRegion: !Ref AWS::Region
+        TableName: ${StatusTableName}
+  WithdrawalSource:
+    Type: AWS::AppSync::DataSource
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      Name: DeskWithdrawal
+      Type: AMAZON_DYNAMODB
+      ServiceRoleArn: !GetAtt WithdrawalReaderWriter.Arn
+      DynamoDBConfig:
+        AwsRegion: !Ref AWS::Region
+        TableName: overnight-desk-live-withdrawals
+  ReadRisk:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: robinhoodRisk
+      DataSourceName: !GetAtt RiskSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request() {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: 'robinhood-risk' }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Risk settings unavailable');
+          if (ctx.result) return { ...JSON.parse(ctx.result.settings), revision: ctx.result.revision };
+          return { sizeBps: null, liquidityUsd: 20000, takeProfitBps: 2500, paused: false, revision: '' };
+        }
+  WriteRisk:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Mutation
+      FieldName: saveRobinhoodRisk
+      DataSourceName: !GetAtt RiskSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
+              liquidityUsd < 0 || liquidityUsd > 1000000000 ||
+              takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
+            util.error('Risk values out of range', 'ValidationError');
+          }
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const nextRevision = util.autoId();
+          ctx.stash.result = { ...settings, revision: nextRevision };
+          return {
+            operation: 'PutItem',
+            key: util.dynamodb.toMapValues({ id: 'robinhood-risk' }),
+            attributeValues: util.dynamodb.toMapValues({ settings: JSON.stringify(settings), revision: nextRevision }),
+            condition: revision === '' ? { expression: 'attribute_not_exists(id)' } : {
+              expression: 'revision = :revision',
+              expressionValues: util.dynamodb.toMapValues({ ':revision': revision }),
+            }
+          };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not save settings. Refresh to load the latest version.', 'RiskWriteFailed');
+          return ctx.stash.result;
+        }
+  GetStatus:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: getStatus
+      DataSourceName: !GetAtt DeskStatusSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.key }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Desk snapshot unavailable');
+          return ctx.result && ctx.result.snapshot ? ctx.result.snapshot : null;
+        }
+  GetRisk:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: getRisk
+      DataSourceName: !GetAtt RiskSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.key }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Risk settings unavailable');
+          if (ctx.result) return { ...JSON.parse(ctx.result.settings), revision: ctx.result.revision };
+          return { sizeBps: null, liquidityUsd: 20000, takeProfitBps: 2500, paused: false, revision: '' };
+        }
+  SaveRisk:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Mutation
+      FieldName: saveRisk
+      DataSourceName: !GetAtt RiskSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
+              liquidityUsd < 0 || liquidityUsd > 1000000000 ||
+              takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
+            util.error('Risk values out of range', 'ValidationError');
+          }
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const nextRevision = util.autoId();
+          ctx.stash.result = { ...settings, revision: nextRevision };
+          return {
+            operation: 'PutItem',
+            key: util.dynamodb.toMapValues({ id: ctx.args.key }),
+            attributeValues: util.dynamodb.toMapValues({ settings: JSON.stringify(settings), revision: nextRevision }),
+            condition: revision === '' ? { expression: 'attribute_not_exists(id)' } : {
+              expression: 'revision = :revision',
+              expressionValues: util.dynamodb.toMapValues({ ':revision': revision }),
+            }
+          };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not save settings. Refresh to load the latest version.', 'RiskWriteFailed');
+          return ctx.stash.result;
+        }
+  ReadWithdrawal:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: readWithdrawal
+      DataSourceName: !GetAtt WithdrawalSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        function publicItem(item) {
+          function text(item, name) { return item[name] ? item[name].S : ''; }
+          return {
+            id: item.id.S,
+            chain: item.chain.S,
+            amount: item.amount.S,
+            destination: item.destination.S,
+            status: item.status.S,
+            requestedAt: text(item, 'requestedAt'),
+            updatedAt: text(item, 'updatedAt'),
+            txHash: item.txHash ? item.txHash.S : undefined,
+            error: item.error ? item.error.S : undefined,
+          };
+        }
+        export function request(ctx) {
+          return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.id }), consistentRead: true };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Withdrawal status unavailable');
+          return ctx.result ? publicItem(ctx.result) : null;
+        }
+  ListWithdrawals:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Query
+      FieldName: listWithdrawals
+      DataSourceName: !GetAtt WithdrawalSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        function publicItem(item) {
+          function text(item, name) { return item[name] ? item[name].S : ''; }
+          return {
+            id: item.id.S,
+            chain: item.chain.S,
+            amount: item.amount.S,
+            destination: item.destination.S,
+            status: item.status.S,
+            requestedAt: text(item, 'requestedAt'),
+            updatedAt: text(item, 'updatedAt'),
+            txHash: item.txHash ? item.txHash.S : undefined,
+            error: item.error ? item.error.S : undefined,
+          };
+        }
+        export function request(ctx) {
+          const limit = ctx.args.limit !== undefined ? ctx.args.limit : 20;
+          return { operation: 'Scan', limit: Math.min(Math.max(limit, 1), 50) };
+        }
+        export function response(ctx) {
+          if (ctx.error) util.error('Withdrawal history unavailable');
+          const items = ctx.result && ctx.result.items ? ctx.result.items : [];
+          return items.map(publicItem);
+        }
+  RequestWithdrawal:
+    Type: AWS::AppSync::Resolver
+    DependsOn: DeskSchema
+    Properties:
+      ApiId: !GetAtt DeskApi.ApiId
+      TypeName: Mutation
+      FieldName: requestWithdrawal
+      DataSourceName: !GetAtt WithdrawalSource.Name
+      Kind: UNIT
+      Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
+      Code: |
+        import { util } from '@aws-appsync/utils';
+        export function request(ctx) {
+          return util.unauthorized();
+        }
+        export function response() {
+          return null;
+        }
+
+Outputs:
+  GraphqlEndpoint:
+    Value: !GetAtt DeskApi.GraphQLUrl

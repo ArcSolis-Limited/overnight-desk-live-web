@@ -34,8 +34,8 @@ export function DeskPanes({ chart, activity, rail, columnGroup, rowGroup }: {
 }) {
   const [columns] = useState(() => loadLayout('columns'))
   const [rows] = useState(() => loadLayout('rows'))
-  return <Group groupRef={columnGroup} id="desk-columns" orientation="horizontal" className="desk-panes" defaultLayout={columns}
-    onLayoutChanged={layout => saveLayout('columns', layout)}>
+  return <Group groupRef={columnGroup} id="desk-columns" orientation="horizontal" className="desk-panes" defaultLayout={rail ? columns : undefined}
+    onLayoutChanged={layout => { if (rail) saveLayout('columns', layout) }}>
     <Panel id="market" minSize="45%">
       <Group groupRef={rowGroup} id="desk-market-rows" orientation="vertical" className="desk-market-panes" defaultLayout={rows}
         onLayoutChanged={layout => saveLayout('rows', layout)}>
@@ -44,10 +44,10 @@ export function DeskPanes({ chart, activity, rail, columnGroup, rowGroup }: {
         <Panel id="activity-pane" minSize="100px">{activity}</Panel>
       </Group>
     </Panel>
-    <Separator className="desk-divider" aria-label="Resize market workspace and desk controls" />
+    {rail && <><Separator className="desk-divider" aria-label="Resize market workspace and desk controls" />
     <Panel id="rail" minSize="285px">
       <aside className="desk-control-pane" tabIndex={0} aria-label="Execution and desk controls">{rail}</aside>
-    </Panel>
+    </Panel></>}
   </Group>
 }
 
