@@ -148,7 +148,7 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
   const recent = chain.id === 'eth' && !address
   const prefix = chain.id + '/'
   const candidates = address ? ['pools/' + encodeURIComponent(address)] :
-    recent ? ['new_pools', 'pools'] : chain.id === 'robinhood' ? ['trending_pools', 'pools'] : ['trending_pools']
+    recent ? ['new_pools', 'pools'] : chain.id === 'robinhood' ? ['new_pools'] : ['trending_pools']
   let rows: Pool[] = []
   for (const [index, path] of candidates.entries()) {
     try {
@@ -160,7 +160,7 @@ export async function fetchPools(chain: Chain, signal: AbortSignal, address?: st
     }
     if (chain.id === 'robinhood' && !address) rows = rows.filter(row => row.pool !== manualRobinhoodPool)
     if (!rows.length) continue
-    if (recent && index === 0) rows.sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
+    if ((recent || (chain.id === 'robinhood' && !address)) && index === 0) rows.sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
     break
   }
   if (!address) return rows.slice(0, 12)
