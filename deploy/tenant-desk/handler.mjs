@@ -258,10 +258,47 @@ const services = {
 export function buildHandlers(data = store, adapters = services) {
   async function ensureSigner(owner, chainId) {
     const managed = process.env.MANAGED_WALLETS === 'true' && Boolean(process.env['RPC_' + chainId])
-    const recordId = 'wallets#' + (managed ? 'managed#' : 'signer#') + chainId
+    if (managed) {
+      const sharedId = 'wallets#managed'
+      const chainRecordId = 'wallets#managed#' + chainId
+      const shared = await data.get(owner, sharedId)
+      if (shared?.state === 'provisioning' || shared?.state === 'needs-review') return { chainId, state: shared.state }
+      if (shared?.keyId) {
+        const address = shared.address ?? await adapters.signerAddress(shared.keyId)
+        const current = await data.get(owner, chainRecordId)
+        if (!current || current.keyId !== shared.keyId || current.state !== 'ready') {
+          await data.write(owner, chainRecordId, {
+            chainId, address, keyId: shared.keyId, state: 'ready', kind: 'managed-wallet',
+            createdAt: current?.createdAt ?? now(),
+          })
+        }
+        return { chainId, state: 'ready' }
+      }
+      if (shared) return { chainId, state: shared.state }
+      const record = { chainId: 'all', state: 'provisioning', kind: 'managed-wallet', createdAt: now() }
+      try {
+        await data.write(owner, sharedId, record, newRecord)
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return { chainId, state: 'provisioning' }
+        throw error
+      }
+      let keyId
+      try {
+        keyId = await adapters.createSigner(owner, chainId, true)
+      } catch (error) {
+        console.error('Managed wallet key creation failed', { owner, chainId, name: error.name })
+        await data.write(owner, sharedId, { ...record, state: 'needs-review' })
+        return { chainId, state: 'needs-review' }
+      }
+      const address = await adapters.signerAddress(keyId)
+      await data.write(owner, sharedId, { ...record, keyId, address, state: 'ready' })
+      await data.write(owner, chainRecordId, { chainId, address, keyId, state: 'ready', kind: 'managed-wallet', createdAt: now() })
+      return { chainId, state: 'ready' }
+    }
+    const recordId = 'wallets#signer#' + chainId
     const current = await data.get(owner, recordId)
     if (current?.state === 'inactive' || current?.state === 'ready') return { chainId, state: current.state }
-    const record = current ?? { chainId, state: 'provisioning', kind: managed ? 'managed-wallet' : 'delegation-signer', createdAt: now() }
+    const record = current ?? { chainId, state: 'provisioning', kind: 'delegation-signer', createdAt: now() }
     let keyId = current?.keyId
     if (!current) {
       try { await data.write(owner, recordId, record, newRecord) }
@@ -269,8 +306,7 @@ export function buildHandlers(data = store, adapters = services) {
         if (error.name === 'ConditionalCheckFailedException') return { chainId, state: 'provisioning' }
         throw error
       }
-      // Reserve first. A failed or ambiguous CreateKey call must never create duplicates.
-      try { keyId = await adapters.createSigner(owner, chainId, managed) }
+      try { keyId = await adapters.createSigner(owner, chainId, false) }
       catch (error) {
         console.error('Delegation key creation failed', { owner, chainId, name: error.name })
         await data.write(owner, recordId, { ...record, state: 'needs-review' })
@@ -280,8 +316,8 @@ export function buildHandlers(data = store, adapters = services) {
     }
     if (!keyId) return { chainId, state: record.state }
     const signerAddress = await adapters.signerAddress(keyId)
-    const state = managed ? 'ready' : 'inactive'
-    await data.write(owner, recordId, { ...record, keyId, ...(managed ? { address: signerAddress } : { signerAddress }), state })
+    const state = 'inactive'
+    await data.write(owner, recordId, { ...record, keyId, signerAddress, state })
     return { chainId, state }
   }
 
