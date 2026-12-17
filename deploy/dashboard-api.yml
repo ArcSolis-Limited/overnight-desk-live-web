@@ -39,6 +39,9 @@ Resources:
           ROBINHOOD
           ETHEREUM
           ELYSIUM
+          ARC
+          BASE
+          BSC
         }
         type RiskSettings {
           sizeBps: Int
@@ -380,7 +383,8 @@ Resources:
         why: Queue operator withdrawals for the separate withdrawal authority.
         must:
           - Keep the shared-wallet mutation restricted to Cognito SuperUsers.
-          - Queue Robinhood requests only. The authority validates, signs, and broadcasts them.
+          - Queue only networks served by a production withdrawal authority.
+          - The authority validates, signs, and broadcasts each request.
     DependsOn: DeskSchema
     Properties:
       ApiId: !GetAtt DeskApi.ApiId
@@ -393,12 +397,9 @@ Resources:
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
           const { chain, amount, destination } = ctx.args.withdrawal;
-          if (chain !== 'ROBINHOOD') {
-            util.error('Only Robinhood desk withdrawals are enabled.', 'ValidationError');
-          }
-          if (!util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', amount) ||
+          if (!util.matches('^(0|[1-9][0-9]{0,17})([.][0-9]{1,18})?$', amount) ||
               !util.matches('.*[1-9].*', amount)) {
-            util.error('Enter a positive decimal ETH amount.', 'ValidationError');
+            util.error('Enter a positive decimal amount without leading zeros, for example 0.001.', 'ValidationError');
           }
           if (!util.matches('^0x[0-9a-fA-F]{40}$', destination) ||
               destination === '0x0000000000000000000000000000000000000000') {

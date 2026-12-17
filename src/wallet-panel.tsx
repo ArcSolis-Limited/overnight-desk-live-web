@@ -8,6 +8,7 @@ import {
   errorMessage,
   formatTime,
   isActive,
+  normalizeChain,
   normalizeDestination,
   normalizeStatus,
   statusClass,
@@ -49,7 +50,7 @@ function withdrawalTrace(withdrawal: Withdrawal): TraceStep[] {
   const status = normalizeStatus(withdrawal.status)
   const updatedAt = withdrawal.updatedAt ?? withdrawal.requestedAt
   const updatedText = formatTime(updatedAt)
-  const detail = `${withdrawal.amount} ${chainLabel(withdrawal.chain)} to ${shortAddress(withdrawal.destination)}`
+  const detail = `${withdrawal.amount} ${chainTicker(normalizeChain(withdrawal.chain))} on ${chainLabel(withdrawal.chain)} to ${shortAddress(withdrawal.destination)}`
   const failure = withdrawal.error ? ` ${withdrawal.error}` : ''
   return [
     {
@@ -79,7 +80,9 @@ function withdrawalTrace(withdrawal: Withdrawal): TraceStep[] {
         ? `Submitted to ${chainLabel(withdrawal.chain)}.`
         : status === 'processing'
           ? `The transaction is being submitted to ${chainLabel(withdrawal.chain)}.`
-          : `Waiting for ${chainLabel(withdrawal.chain)} to receive the transaction.`,
+          : status === 'failed' && !withdrawal.txHash
+            ? 'The transaction was never submitted.'
+            : `Waiting for ${chainLabel(withdrawal.chain)} to receive the transaction.`,
     },
     {
       label: 'Confirmation',
@@ -108,9 +111,9 @@ function WithdrawalProgress({ withdrawal, statusError, onStartAnother }: {
     <div className="withdrawal-progress-head">
       <div>
         <p className="withdrawal-progress-kicker">Withdrawal</p>
-        <h3 id="withdrawal-progress-heading">{withdrawal.amount} {chainTicker(withdrawal.chain)}</h3>
+        <h3 id="withdrawal-progress-heading">{withdrawal.amount} {chainTicker(normalizeChain(withdrawal.chain))}</h3>
         <p className="withdrawal-progress-destination">
-          <CoinIcon image={chainImage(withdrawal.chain)} symbol={chainTicker(withdrawal.chain)}
+          <CoinIcon image={chainImage(normalizeChain(withdrawal.chain))} symbol={chainTicker(normalizeChain(withdrawal.chain))}
             name={chainLabel(withdrawal.chain)} size="sm" />
           <span>{chainLabel(withdrawal.chain)} · {shortAddress(withdrawal.destination)}</span>
           <span className="sr-only">Full destination: {withdrawal.destination}.</span>
@@ -139,6 +142,8 @@ export function WalletPanel({
   maxWithdrawal,
 }: Props) {
   const [chain, setChain] = useState<WithdrawalChain>('robinhood')
+  const symbol = chainTicker(chain)
+  const chainMax = chain === 'robinhood' ? maxWithdrawal : undefined
   const [amount, setAmount] = useState('')
   const [destination, setDestination] = useState('')
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -211,7 +216,7 @@ export function WalletPanel({
 
   function blurAmount() {
     if (!amount.trim()) return
-    const error = amountError(amount, maxWithdrawal)
+    const error = amountError(amount, chainMax, symbol)
     setFieldErrors(previous => ({ ...previous, amount: error ?? undefined }))
   }
 
@@ -227,7 +232,7 @@ export function WalletPanel({
     if (submitting) return
     const destinationValue = normalizeDestination(destination)
     const nextErrors = {
-      amount: amountError(amount, maxWithdrawal) ?? undefined,
+      amount: amountError(amount, chainMax, symbol) ?? undefined,
       destination: destinationValue.error ?? undefined,
     }
     setFieldErrors(nextErrors)
@@ -281,11 +286,10 @@ export function WalletPanel({
           <NativeSelect
             label="Withdrawal network"
             icon={<CoinIcon image={chainImage(chain)} symbol={chainTicker(chain)} name={chainLabel(chain)} size="sm" />}
-            description="Choose the network for this withdrawal. The desk wallet and available balance are shown for the selected network."
+            description="Use a destination that supports the selected network."
             value={chain}
             disabled={submitting}
             onChange={event => changeChain(event.target.value as WithdrawalChain)}
-            hint="Robinhood and Ethereum are available for withdrawal. Other networks are listed but not supported yet."
           >
             {withdrawalNetworks.map(option => (
               <option key={option.value} value={option.value} disabled={!option.supported}>
@@ -296,7 +300,7 @@ export function WalletPanel({
           <div className="withdrawal-fields-grid">
             <div className="withdrawal-field">
               <Label>
-                <span className="label-text" id="withdrawal-amount-label">Amount (ETH)</span>
+                <span className="label-text" id="withdrawal-amount-label">Amount ({symbol})</span>
                 <Input ref={amountRef} name="amount" type="text" inputMode="decimal" autoComplete="off"
                   spellCheck={false} value={amount} disabled={submitting}
                   onChange={event => updateAmount(event.target.value)} onBlur={blurAmount}
@@ -305,10 +309,10 @@ export function WalletPanel({
                   aria-describedby={fieldErrors.amount ? 'withdrawal-amount-error' : 'withdrawal-amount-help'} />
               </Label>
               <div className="withdrawal-field-row">
-                {maxWithdrawal && (
-                  <Button type="button" onClick={() => setAmount(maxWithdrawal)} disabled={submitting}>Max</Button>
+                {chainMax && (
+                  <Button type="button" onClick={() => setAmount(chainMax)} disabled={submitting}>Max</Button>
                 )}
-                <span className="form-notice" id="withdrawal-amount-help">Decimal ETH, up to 18 places.</span>
+                <span className="form-notice" id="withdrawal-amount-help">Decimal {symbol}, up to 18 places.</span>
               </div>
               {fieldErrors.amount && (
                 <span className="form-error" id="withdrawal-amount-error" role="alert">{fieldErrors.amount}</span>
