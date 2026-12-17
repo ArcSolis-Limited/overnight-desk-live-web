@@ -96,7 +96,9 @@ button.od-trigger,
   object-fit: cover;
 }
 .od-menu {
-  width: min(288px, 94vw);
+  width: min(264px, 94vw);
+  font-size: 13px;
+  line-height: 20px;
   padding: 5px;
   z-index: 9999;
   background: var(--surface);
@@ -119,17 +121,18 @@ button.od-trigger,
   color: var(--muted);
   font-size: 13px;
 }
+.od-menu small { font-size: 12px; line-height: 16px; }
 .od-menu [cmdk-input] {
-  font:
-    400 14px Geist,
-    sans-serif;
-  width: 100%;
-  padding: 10px 9px;
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   background: transparent;
   border: 0;
-  border-block: 1px solid var(--line);
-  border-radius: 0;
+  outline: none;
 }
+.od-menu [cmdk-input]::placeholder { color: var(--muted); }
 .od-menu [cmdk-list] {
   max-height: min(260px, 40dvh);
   overflow-y: auto;
@@ -137,7 +140,8 @@ button.od-trigger,
 }
 .od-menu [cmdk-item],
 .od-menu [cmdk-empty] {
-  padding: 10px;
+  min-height: 34px;
+  padding: 7px 9px;
   border-radius: 7px;
   cursor: pointer;
 }
@@ -325,8 +329,16 @@ button.od-trigger,
 .od-menu [data-slot='command-input-wrapper'] {
   display: flex;
   align-items: center;
-  padding-left: 10px;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px;
+  margin: 0 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--background);
 }
+.od-menu [data-slot='command-input-wrapper']:focus-within { border-color: var(--accent); }
+.od-menu [data-slot='command-input-wrapper'] > svg { color: var(--muted); }
 [data-slot='alert-dialog-overlay'] {
   position: fixed;
   inset: 0;
