@@ -22,9 +22,9 @@ first = security.index('<Block')
 second = security.index('<Block', first+6)
 if 'Two-factor authentication' not in security[first:second] or 'Passkeys' not in security[second:second+150] or 'function passkeys(' not in security:
     raise SystemExit('Unexpected Security layout. No changes made.')
-security = security[:first] + '<TwoFactor email={email}/>\n      ' + security[second:]
+security = security[:first] + '<TwoFactor email={email} renderCode={uri => <QRCodeSVG size={180} marginSize={4} value={uri}/>}/>\n      ' + security[second:]
 text = text[:start] + security + text[end:]
-text = re.sub(r"import \{ QRCodeSVG \} from 'qrcode.react'", "import { TwoFactor } from './two-factor'", text)
+text = "import { TwoFactor } from './two-factor'\n" + text
 for name in ['updateMFAPreference','fetchMFAPreference','setUpTOTP','verifyTOTPSetup']:
     text = text.replace('  '+name+',\n','')
 if 'import { TwoFactor }' not in text or 'VITE_OPTIONAL_MFA' in text:
