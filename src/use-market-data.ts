@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { marketData } from './market-feed'
-import type { Candle, FeedIssue, MarketNetwork, Pool, PoolDetails } from './market-data'
+import { candleHistoryLimit, mergeCandleWindows, type FeedIssue, type MarketNetwork, type Pool, type PoolDetails } from './market-data'
 
 function useFeedPoll(refresh: (signal: AbortSignal) => Promise<void>, interval: number, key: string, revision: number) {
   const latest = useRef(refresh)
@@ -49,7 +49,7 @@ export function useMarketPair(network: MarketNetwork, pool: string | undefined, 
 export function useMarketHistory(network: MarketNetwork, pool: string | undefined, base: string | undefined, revision: number) {
   const key = pool ? [network, pool, base].join(':') : ''
   const [snapshot, setSnapshot] = useState<{ key: string; detail: PoolDetails }>()
-  const [backfill, setBackfill] = useState<{ key: string; rows: Candle[]; busy: boolean; ended?: boolean; failed?: boolean; issues: FeedIssue[] }>()
+  const [backfill, setBackfill] = useState<{ key: string; busy: boolean; ended?: boolean; failed?: boolean; issues: FeedIssue[] }>()
   const request = useRef<AbortController>()
   useEffect(() => () => request.current?.abort(), [key])
   useFeedPoll(async signal => {
@@ -58,9 +58,12 @@ export function useMarketHistory(network: MarketNetwork, pool: string | undefine
     if (signal.aborted) return
     setSnapshot(previous => {
       const last = previous?.key === key ? previous.detail : undefined
+      const live = detail.candles
+      const candles = live?.candles.length ? {
+        ...live, candles: mergeCandleWindows(last?.candles?.candles ?? [], live.candles),
+      } : last?.candles
       return { key, detail: {
-        ...detail,
-        candles: detail.candles?.candles.length ? detail.candles : last?.candles,
+        ...detail, candles,
         trades: detail.trades ?? last?.trades,
         candlesFailed: detail.candlesFailed || Boolean(!detail.candles?.candles.length && last?.candles),
       } }
@@ -69,30 +72,33 @@ export function useMarketHistory(network: MarketNetwork, pool: string | undefine
 
   const details = snapshot?.key === key ? snapshot.detail : undefined
   const older = backfill?.key === key ? backfill : undefined
-  const newest = details?.candles
-  const candles = newest && older?.rows.length ? {
-    ...newest,
-    candles: [...new Map([...older.rows, ...newest.candles].map(row => [row[0], row])).values()].sort((a, b) => a[0] - b[0]),
-  } : newest
+  const candles = details?.candles
+  const atLimit = (candles?.candles.length ?? 0) >= candleHistoryLimit
 
   async function loadEarlier() {
     const oldest = candles?.candles[0]?.[0]
-    if (!pool || !oldest || older?.busy || older?.ended || (request.current && !request.current.signal.aborted)) return
+    if (!pool || !oldest || older?.busy || older?.ended || atLimit || (request.current && !request.current.signal.aborted)) return
     const controller = new AbortController()
     request.current = controller
-    const rows = older?.rows ?? []
-    setBackfill({ key, rows, busy: true, issues: [] })
+    setBackfill({ key, busy: true, issues: [] })
     try {
       const { data, issues } = await marketData.candles(network, pool, { base, before: oldest - 1, signal: controller.signal })
       if (controller.signal.aborted) return
       const page = data?.candles ?? []
-      setBackfill({ key, rows: [...page, ...rows], busy: false, ended: Boolean(data && !page.length), failed: !data, issues })
+      if (page.length) setSnapshot(previous => {
+        if (previous?.key !== key || !previous.detail.candles) return previous
+        const current = previous.detail.candles
+        return { key, detail: { ...previous.detail, candles: {
+          ...current, candles: mergeCandleWindows(page, current.candles),
+        } } }
+      })
+      setBackfill({ key, busy: false, ended: Boolean(data && !page.length), failed: !data, issues })
     } catch {
-      if (!controller.signal.aborted) setBackfill({ key, rows, busy: false, failed: true, issues: [] })
+      if (!controller.signal.aborted) setBackfill({ key, busy: false, failed: true, issues: [] })
     } finally {
       if (request.current === controller) request.current = undefined
     }
   }
 
-  return { details, candles, older, loadEarlier }
+  return { details, candles, older, atLimit, loadEarlier }
 }

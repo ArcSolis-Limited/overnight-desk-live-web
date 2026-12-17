@@ -17,7 +17,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 
 import { ChainMenubar } from './terminal-controls'
 import { chains, type Chain, type Measure } from './markets'
-import { isPoolAddress, type FeedIssue } from './market-data'
+import { isPoolAddress, matchingWorkerHistory, type FeedIssue } from './market-data'
 import { formatFeedIssue, recordMarketIssue } from './market-feed'
 import { useMarketDiscovery, useMarketHistory, useMarketPair } from './use-market-data'
 import { DeskFooter } from './desk-footer'
@@ -279,9 +279,9 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   const history = useMarketHistory(chain.id, poolAddress, baseToken, version)
   const detailsKey = chain.id + ':' + poolAddress
   const activity = data?.activity ?? []
-  const workerCandles = !baseToken && poolAddress ? marketSnapshot?.chartData?.[poolAddress] : undefined
-  const workerTrades = !baseToken && poolAddress ? marketSnapshot?.tradeData?.[poolAddress] : undefined
-  const marketTrades = history.details?.trades ?? workerTrades
+  const workerCandles = pool && matchingWorkerHistory(marketSnapshot?.chartData?.[pool.pool], baseToken)
+  const workerTrades = pool && matchingWorkerHistory(marketSnapshot?.tradeData?.[pool.pool], baseToken)
+  const marketTrades = pool ? history.details?.trades ?? workerTrades : undefined
   const displayCandles = history.candles ?? workerCandles
 
   function setSelectedPool(address: string) {
@@ -456,7 +456,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
             trades={marketTrades?.trades}
             stale={history.details?.candlesFailed}
-            backfill={history.candles ? { load: history.loadEarlier, ...history.older } : undefined}
+            backfill={pool && history.candles ? { load: history.loadEarlier, ...history.older, atLimit: history.atLimit } : undefined}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel marketOnly={!authenticated} pool={pool} pools={visiblePools} market={marketTrades}
             positions={data?.mode === 'live' ? data.positions ?? (data.position ? [data.position] : []) : []} pending={pending} activity={activity}

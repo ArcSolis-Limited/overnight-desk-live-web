@@ -22,6 +22,18 @@ export type Pool = {
   provider?: Provider
 }
 export type Candle = [number, number, number, number, number, number]
+export const candleHistoryLimit = 2048
+
+export function mergeCandleWindows(older: Candle[], newer: Candle[]): Candle[] {
+  const rows = new Map<number, Candle>()
+  for (const row of older) rows.set(row[0], row)
+  for (const row of newer) rows.set(row[0], row)
+  return [...rows.values()].sort((a, b) => a[0] - b[0]).slice(-candleHistoryLimit)
+}
+
+export function matchingWorkerHistory<T extends { baseToken?: string }>(data: T | undefined, baseToken?: string) {
+  return !baseToken || (typeof data?.baseToken === 'string' && data.baseToken.toLowerCase() === baseToken.toLowerCase()) ? data : undefined
+}
 export type Trade = {
   id: string; at: string; side: 'buy' | 'sell'; hash: string; amount: number | null
   usd: number | null; tokenPrice?: number | null; maker: string | null

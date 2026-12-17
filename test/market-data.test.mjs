@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createMarketData, parseCandles } from '../src/market-data.ts'
+import { createMarketData, matchingWorkerHistory, mergeCandleWindows, parseCandles } from '../src/market-data.ts'
 import { createMarketRequest } from '../src/market-request.mjs'
 
 const pool = '0x' + '12'.repeat(20)
@@ -176,4 +176,24 @@ test('OHLCV and actual swaps always use GeckoTerminal and backfill passes a stri
   assert.deepEqual(parseCandles([candle, [time - 1, 5, 2, 3, 4, 1], previous, candle], time), [previous, candle])
   assert.deepEqual(parseCandles([], time), [])
   assert.throws(() => parseCandles([[time + 1, 5, 8, 2, 4, 12]], time), /Invalid OHLCV/)
+})
+
+test('a refreshed 96-candle window keeps the candles joining backfill to live data', () => {
+  const candle = (index, volume = 1) => [time + (index - 100) * 300, 5, 6, 4, 5, volume]
+  const original = Array.from({ length: 96 }, (_, index) => candle(index + 1))
+  const withBackfill = mergeCandleWindows([candle(0)], original)
+  const refresh = Array.from({ length: 96 }, (_, index) => candle(index + 2, 2))
+
+  const retained = mergeCandleWindows(withBackfill, refresh)
+  assert.deepEqual(retained.map(row => row[0]), Array.from({ length: 98 }, (_, index) => candle(index)[0]))
+  assert.deepEqual(retained.slice(0, 3), [candle(0), candle(1), candle(2, 2)])
+})
+
+test('worker history is reused only with matching token identity when a chart token is known', () => {
+  const matching = { baseToken: base.toUpperCase(), checkedAt: new Date(now).toISOString() }
+  const untagged = { checkedAt: matching.checkedAt }
+  assert.equal(matchingWorkerHistory(matching, base), matching)
+  assert.equal(matchingWorkerHistory(matching, quote), undefined)
+  assert.equal(matchingWorkerHistory(untagged, base), undefined)
+  assert.equal(matchingWorkerHistory(untagged), untagged)
 })

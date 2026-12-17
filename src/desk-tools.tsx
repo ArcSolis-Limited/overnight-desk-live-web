@@ -9,7 +9,7 @@ export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string; maxWithdrawalEth?: string }
 import type { Candle } from './market-data'
 export type { Candle } from './market-data'
-export type ChartData = Record<string, { candles: Candle[]; checkedAt: string }>
+export type ChartData = Record<string, { candles: Candle[]; checkedAt: string; baseToken?: string }>
 type Plot = { render: (options: object) => void; dispose: () => void }
 declare global {
   interface Window {
@@ -161,12 +161,12 @@ function PoolInfoPanel({ pool }: { pool: Pool }) {
 export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh, stale, trades, backfill }: {
   pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
   measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; refresh: () => void; stale?: boolean; trades?: Trade[]
-  backfill?: { load: () => Promise<void>; busy?: boolean; ended?: boolean; failed?: boolean }
+  backfill?: { load: () => Promise<void>; busy?: boolean; ended?: boolean; failed?: boolean; atLimit?: boolean }
 }) {
   const [interval, setInterval] = useState(5)
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<Plot | null>(null)
-  const pool = pools.find(item => item.pool === selected) ?? pools[0]
+  const pool = pools.find(item => item.pool === selected)
   const data = pool && charts?.[pool.pool]
   const cap = measure === 'cap' ? capMultiplier(pool) : null
   const multiplier = cap ?? 1
@@ -204,11 +204,12 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     <div className="chart-toolbar" role="region" aria-label="Chart controls">
       <div className="chart-pool-picker">
         <CoinIcon image={pool?.image} symbol={pool?.symbol} name={pool?.name ?? chain.label} size="sm" />
-        <select aria-label="Chart pool" title={pool?.name} value={pool?.pool ?? ''} onChange={e => choose(e.target.value)}>
-          {pools.length ? pools.map(item => {
+        <select aria-label="Chart pool" title={pool?.name} value={selected} onChange={e => choose(e.target.value)}>
+          {!pool && <option value={selected} disabled>{selected ? 'Selected pool unavailable' : 'No pools'}</option>}
+          {pools.map(item => {
             const ageInfo = formatPoolAge(item.createdAt)
             return <option key={item.pool} value={item.pool}>{item.name}{!ageInfo.isReady ? ` (${ageInfo.text})` : ''}</option>
-          }) : <option value="">No pools</option>}
+          })}
         </select>
       </div>
       <div className="chart-readouts chart-metrics" aria-label="Market metrics">
@@ -231,13 +232,13 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         </div>
         <Button type="button" className="chart-trades-toggle" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
           title="Show recent market buys and sells on the chart">Trades</Button>
-        {backfill && <Button type="button" disabled={backfill.busy || backfill.ended} onClick={() => void backfill.load()}>
-          {backfill.busy ? 'Loading history…' : backfill.ended ? 'All history loaded' : backfill.failed ? 'Retry history' : 'Load earlier candles'}
+        {backfill && <Button type="button" disabled={backfill.busy || backfill.ended || backfill.atLimit} onClick={() => void backfill.load()}>
+          {backfill.busy ? 'Loading history…' : backfill.ended ? 'All history loaded' : backfill.atLimit ? 'History limit reached' : backfill.failed ? 'Retry history' : 'Load earlier candles'}
         </Button>}
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
     {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
-      <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
+      <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : selected ? 'Market data for the selected pool is unavailable.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
   </ResizableCard>
 }

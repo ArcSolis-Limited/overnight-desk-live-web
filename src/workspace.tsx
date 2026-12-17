@@ -9,7 +9,7 @@ export type { Pool, Trade } from './market-data'
 
 export type Position = { name: string; pool?: string; spent: string; openedAt: string }
 export type Pending = { side: string; hash: string; label: string; pool?: string; created: number }
-export type TradeData = Record<string, { trades: Trade[]; checkedAt: string }>
+export type TradeData = Record<string, { trades: Trade[]; checkedAt: string; baseToken?: string }>
 export type Activity = { id: number; at: string; text: string }
 
 export const explorer = 'https://robinhoodchain.blockscout.com'
