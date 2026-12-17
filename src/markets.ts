@@ -1,14 +1,14 @@
 import { isAddress } from 'viem'
+import elysiumImage from './assets/networks/elysium.png'
 import type { Candle } from './desk-tools'
 import type { Pool, Trade } from './workspace'
 
 const chainCoinImages = {
   // CoinMarketCap chain icons (128×128): Arc 40977, Base 27716, BNB 1839,
-  // Ethereum 1027, HyperEVM 32196, Robinhood Chain 40670.
+  // Ethereum 1027, Robinhood Chain 40670.
   ethereum: 'https://s2.coinmarketcap.com/static/img/coins/128x128/1027.png',
   usdc: 'https://s2.coinmarketcap.com/static/img/coins/128x128/40977.png',
   bnb: 'https://s2.coinmarketcap.com/static/img/coins/128x128/1839.png',
-  hype: 'https://s2.coinmarketcap.com/static/img/coins/128x128/32196.png',
   base: 'https://s2.coinmarketcap.com/static/img/coins/128x128/27716.png',
   robinhood: 'https://s2.coinmarketcap.com/static/img/coins/128x128/40670.png',
 } as const
@@ -18,7 +18,7 @@ export const chains = [
   { id: 'base', label: 'Base', ticker: 'ETH', explorer: 'https://basescan.org', image: chainCoinImages.base },
   { id: 'bsc', label: 'BNB', ticker: 'BNB', explorer: 'https://bscscan.com', image: chainCoinImages.bnb },
   { id: 'eth', label: 'Ethereum', ticker: 'ETH', explorer: 'https://etherscan.io', image: chainCoinImages.ethereum },
-  { id: 'elysium', label: 'Elysium', ticker: 'HYPE', explorer: 'https://elysium.kinetiq.xyz', image: chainCoinImages.hype },
+  { id: 'elysium', label: 'Elysium', ticker: 'HYPE', explorer: 'https://elysium.kinetiq.xyz', image: elysiumImage },
   { id: 'robinhood', label: 'Robinhood', ticker: 'ETH', explorer: 'https://robinhoodchain.blockscout.com', image: chainCoinImages.robinhood },
 ] as const
 export type Chain = (typeof chains)[number]
