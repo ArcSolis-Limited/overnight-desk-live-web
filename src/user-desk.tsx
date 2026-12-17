@@ -1,6 +1,7 @@
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { useEffect, useState, type FormEvent } from 'react'
 import { chains } from './markets'
+import { formatFeedIssue, marketLogEvent, readMarketLog } from './market-feed'
 import { CoinIcon } from './terminal-controls'
 import { Button } from './ui'
 import { formatPortfolioUsd, networkIds, summarizePortfolio, type Network, type PortfolioRow, type WalletAddresses } from './desk-balances'
@@ -8,7 +9,7 @@ import { ManagedWallets, PortfolioBalances } from './desk-portfolio'
 import './user-desk.css'
 
 const endpoint = import.meta.env.VITE_DESK_TENANT_URL
-const sections = ['Positions', 'Orders', 'Transactions', 'Wallets', 'Portfolio'] as const
+const sections = ['Positions', 'Orders', 'Transactions', 'Wallets', 'Portfolio', 'Market data log'] as const
 type Section = typeof sections[number]
 type DeskRow = Record<string, string | number | boolean | null> & { recordId: string }
 type Page = { records: DeskRow[]; cursor?: string }
@@ -29,7 +30,7 @@ async function request<T>(query?: URLSearchParams, action?: object, signal?: Abo
   return result
 }
 
-type LedgerSection = Exclude<Section, 'Wallets' | 'Portfolio'>
+type LedgerSection = Exclude<Section, 'Wallets' | 'Portfolio' | 'Market data log'>
 const fields: Record<LedgerSection, [string, string][]> = {
   Positions: [['token', 'Asset'], ['quantity', 'Quantity'], ['state', 'Status'], ['updatedAt', 'Updated']],
   Orders: [['side', 'Side'], ['token', 'Asset'], ['amount', 'Amount'], ['state', 'Status']],
@@ -91,7 +92,14 @@ export function UserDesk({ portfolio, managedAddresses }: { portfolio: Portfolio
   const [feedback, setFeedback] = useState('')
   const [busy, setBusy] = useState(false)
   const [network, setNetwork] = useState<Network | 'all'>('all')
-  const ledgerSection = section === 'Wallets' || section === 'Portfolio' ? undefined : section
+  const [marketLog, setMarketLog] = useState(readMarketLog)
+  const ledgerSection = section === 'Wallets' || section === 'Portfolio' || section === 'Market data log' ? undefined : section
+  const providerIssues = marketLog.filter(issue => network === 'all' || issue.network === network)
+  useEffect(() => {
+    const refresh = () => setMarketLog(readMarketLog())
+    window.addEventListener(marketLogEvent, refresh)
+    return () => window.removeEventListener(marketLogEvent, refresh)
+  }, [])
   const chainId = network === 'all' ? undefined : networkIds[network]
   const address = network === 'all' ? undefined : managedAddresses[network]
   const filteredPortfolio = portfolio.filter(row => network === 'all' || row.chain.id === network)
@@ -189,7 +197,7 @@ export function UserDesk({ portfolio, managedAddresses }: { portfolio: Portfolio
     <nav className="user-desk-tabs" aria-label="Desk sections">{sections.map(name =>
       <button key={name} disabled={busy} aria-pressed={name === section} onClick={() => {
         if (section !== name) setPage(undefined)
-        setSection(name); setFeedback('')
+        setSection(name); setFeedback(''); setError('')
       }}>{name}</button>)}</nav>
     {feedback && <p role="status">{feedback}</p>}
     {error && <p role="alert">{error}</p>}
@@ -201,6 +209,14 @@ export function UserDesk({ portfolio, managedAddresses }: { portfolio: Portfolio
           <button type="button" disabled={busy} onClick={() => void exportPortfolio()}>Export recorded history</button>
         </div>}
       </>}
+      {section === 'Market data log' && (providerIssues.length ? <div className="user-desk-table"><table>
+        <thead><tr><th>Time</th><th>Network</th><th>Source</th><th>Provider event</th></tr></thead>
+        <tbody>{providerIssues.map(issue => <tr key={[issue.at, issue.network, issue.provider, issue.endpoint, issue.source].join(':')}>
+          <td><time dateTime={issue.at}>{new Date(issue.at).toLocaleString()}</time></td>
+          <td>{chains.find(item => item.id === issue.network)?.label}</td>
+          <td>{issue.source ?? 'Dashboard'}</td><td>{formatFeedIssue(issue)}</td>
+        </tr>)}</tbody>
+      </table></div> : <p>No market data failures recorded for the selected networks.</p>)}
       {section === 'Wallets' && <ManagedWallets rows={filteredPortfolio}/>}
       {section === 'Orders' && address && <form className="user-desk-form" onSubmit={event => submit(event, 'save-draft', 'Draft saved for review.')}>
         <label>Side<select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>

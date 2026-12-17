@@ -4,11 +4,12 @@ import { CoinIcon } from './terminal-controls'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 
-export type Pool = { name: string; pool: string; price: number; marketCap?: number | null; symbol?: string; image?: string; liquidity: number; buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string }
+import type { Pool, Trade } from './market-data'
+export type { Pool, Trade } from './market-data'
+
 export type Position = { name: string; pool?: string; spent: string; openedAt: string }
 export type Pending = { side: string; hash: string; label: string; pool?: string; created: number }
-export type Trade = { id: string; at: string; side: 'buy' | 'sell'; hash: string; amount: number | null; usd: number | null; tokenPrice?: number | null; maker: string | null }
-export type TradeData = Record<string, { trades: Trade[]; checkedAt: string }>
+export type TradeData = Record<string, { trades: Trade[]; checkedAt: string; baseToken?: string }>
 export type Activity = { id: number; at: string; text: string }
 
 export const explorer = 'https://robinhoodchain.blockscout.com'
