@@ -1,3 +1,5 @@
+import { chains, type Chain } from './markets'
+import { readPreference } from './workspace'
 import { TwoFactor } from './two-factor'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { Avatar, AvatarImage, AvatarFallback } from './components/ui/avatar'
@@ -408,6 +410,61 @@ function Security({ email }: { email: string }) {
     </>
   )
 }
+function lastChartPool(): { chain?: string; pool?: string } {
+  try {
+    const saved = JSON.parse(readPreference('overnight-last-chart-pool') || '{}')
+    return { chain: saved?.chain, pool: typeof saved?.pool === 'string' ? saved.pool : '' }
+  } catch {
+    return {}
+  }
+}
+
+function DegenViewFeed() {
+  const [last] = useState(lastChartPool)
+  const [network, setNetwork] = useState<Chain['id']>(
+    () => chains.find((chain) => chain.id === last.chain)?.id || 'robinhood',
+  )
+  const [address, setAddress] = useState(last.pool || '')
+  const { busy, run, feedback } = useAction()
+  const pool = address.trim().toLowerCase()
+  const valid = /^0x[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(pool)
+  const url = valid ? 'http://127.0.0.1:18765/v1/candles/' + network + '/' + pool : ''
+
+  return (
+    <Block title="DegenView" description="Chart closed 5-minute USD candles for an Overnight Desk pool.">
+      <p>Run <kbd>npm run degenview</kbd> from <kbd>overnight-desk-live</kbd> on the Mac running DegenView.</p>
+      <div className="od-fields">
+        <Label>
+          Network
+          <select value={network} onChange={(event) => {
+            const next = chains.find((chain) => chain.id === event.target.value)
+            if (next) {
+              setNetwork(next.id)
+              setAddress(next.id === last.chain ? last.pool || '' : '')
+            }
+          }}>
+            {chains.map((chain) => <option key={chain.id} value={chain.id}>{chain.label}</option>)}
+          </select>
+        </Label>
+        <Label>
+          Pool address or ID
+          <Input value={address} maxLength={66} spellCheck={false} autoComplete="off"
+            aria-invalid={Boolean(pool) && !valid} placeholder="0x…" onChange={(event) => setAddress(event.target.value)} />
+        </Label>
+      </div>
+      {pool && !valid && <p role="alert">Enter a valid 0x pool address or ID.</p>}
+      {url && <div className="od-row">
+        <Input readOnly aria-label="DegenView feed URL" value={url} onFocus={(event) => event.target.select()} />
+        <Button type="button" disabled={busy} onClick={() => void run(
+          () => navigator.clipboard.writeText(url), 'Feed URL copied.',
+        )}><Copy />Copy feed URL</Button>
+      </div>}
+      {feedback}
+      <small>In DegenView, add the URL as a Web API data source and select <kbd>candles</kbd> as the row list.</small>
+    </Block>
+  )
+}
+
 function Developer({ data, reload }: { data: AccountData; reload: () => Promise<void> }) {
   const ask = useContext(Ask)
   const [secret, setSecret] = useState('')
@@ -591,7 +648,10 @@ export function AccountPage({ logout }: { logout: () => void }) {
             <TabsContent value="security">
               <Security email={email} />
             </TabsContent>
-            <TabsContent value="api">{data && <Developer data={data} reload={load} />}</TabsContent>
+            <TabsContent value="api">
+              {data && <Developer data={data} reload={load} />}
+              <DegenViewFeed />
+            </TabsContent>
             <TabsContent value="account">
               {sessionError && <p role="alert">{sessionError}</p>}
               <Block title="Signed-in account" description={email}>

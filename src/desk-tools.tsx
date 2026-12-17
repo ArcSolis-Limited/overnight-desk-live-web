@@ -174,17 +174,6 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
   const chart = useRef<Plot | null>(null)
   const pool = pools.find(item => item.pool === selected) ?? pools[0]
   const data = pool && charts?.[pool.pool]
-  const degenViewUrl = pool && /^0x[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(pool.pool)
-    ? 'http://127.0.0.1:18765/v1/candles/' + chain.id + '/' + pool.pool : undefined
-  const [degenViewFeedback, setDegenViewFeedback] = useState<{ url: string; copied: boolean }>()
-  async function copyDegenViewUrl(url: string) {
-    try {
-      await navigator.clipboard.writeText(url)
-      setDegenViewFeedback({ url, copied: true })
-    } catch {
-      setDegenViewFeedback({ url, copied: false })
-    }
-  }
   const cap = measure === 'cap' ? capMultiplier(pool) : null
   const multiplier = cap ?? 1
   const chartMeasure = cap === null ? 'price' : 'cap'
@@ -246,15 +235,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         </div>
         <Button type="button" className="chart-trades-toggle" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
           title="Show recent market buys and sells on the chart">Trades</Button>
-        {degenViewUrl && <Button type="button" title="Copy the local DegenView candle feed URL"
-          aria-label="Copy DegenView feed URL" onClick={() => void copyDegenViewUrl(degenViewUrl)}>DegenView</Button>}
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
-    {degenViewFeedback && degenViewFeedback.url === degenViewUrl && (degenViewFeedback.copied
-      ? <p className="notice" role="status">Feed copied. Add it as a web API in DegenView.</p>
-      : <label className="notice">DegenView feed URL <input readOnly value={degenViewUrl}
-        onFocus={event => event.currentTarget.select()}/></label>)}
     {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
       <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
   </ResizableCard>

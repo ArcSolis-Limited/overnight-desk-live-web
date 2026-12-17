@@ -171,6 +171,11 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
   ]
   const pool = visiblePools.find(row => row.pool === selectedPool) ?? visiblePools[0]
   const poolAddress = pool?.pool
+  useEffect(() => {
+    if (authenticated && poolAddress) {
+      writePreference('overnight-last-chart-pool', JSON.stringify({ chain: chain.id, pool: poolAddress }))
+    }
+  }, [authenticated, chain.id, poolAddress])
   const detailsKey = chain.id + ':' + poolAddress
   const activity = isRobinhood ? data?.activity ?? [] : []
   const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
