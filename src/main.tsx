@@ -7,6 +7,7 @@ import { OperatorLogin } from './operator-login'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import {AccountMenu, AccountPage} from './account'
 import { ThemeSwitcher, type ThemePreference } from './ui'
 import { PoolChart, RiskPanel, WalletFloat, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
@@ -389,7 +390,7 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
         writePreference('overnight-watched-pools', JSON.stringify(next))
       }}>{watched.includes(detailsKey) ? 'Unwatch' : 'Watch'} {pool.name}</button>}/>
       <ThemeSwitcher value={preference} onChange={choose}/>
-      <button onClick={onAuth}>{authenticated ? 'Sign out' : 'Sign in'}</button>
+      <AccountMenu authenticated={authenticated} onAuth={onAuth}/>
     </div></div></header>
     <main className="desk-scroll desk-workspace"><div className="desk-workspace-inner">
       {error && <p className="notice" role="status">{error}</p>}
@@ -427,6 +428,7 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
 createRoot(document.getElementById('root')!).render(<StrictMode>
   {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
     const endSession = () => { clearNotificationHistory(); signOut() }
+    if (['security','profile','account','billing','api','settings'].includes(new URLSearchParams(location.search).get('page') || '')) return <AccountPage logout={endSession}/>
     return <Notifications><Dashboard authenticated onAuth={endSession}/></Notifications>
   }}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}

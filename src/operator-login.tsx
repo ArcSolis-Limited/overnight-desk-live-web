@@ -58,7 +58,7 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
   const password = initial || step === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED'
   const title = initial ? invite ? 'Set up your account' : 'Welcome back' :
     password ? 'Choose a password' : setupUri ? 'Set up your authenticator' : 'Verify your identity'
-  const reset = () => {
+  function reset() {
     setStep('SIGN_IN')
     setSetupKey('')
     setSetupUri('')
@@ -109,6 +109,16 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
         </div>
         {error && <p role="alert">{error}</p>}
         <button className="operator-submit" disabled={busy}>{busy ? 'Please wait…' : initial && !invite ? 'Sign in' : 'Continue'} <span>→</span></button>
+        {initial && !invite && window.PublicKeyCredential && <button type="button" disabled={busy} onClick={async()=>{
+          if(!email.trim()){setError('Enter your email address first.');return}
+          setBusy(true);setError('')
+          try {
+            const result=await signIn({username:email.trim(),options:{authFlowType:'USER_AUTH',preferredChallenge:'WEB_AUTHN'}})
+            if(result.isSignedIn){reset();setLoggedIn(true)}
+            else setError('Passkey unavailable. Continue with your password.')
+          }catch{setError('Passkey sign-in could not be completed. Continue with your password.')}
+          finally{setBusy(false)}
+        }}>Sign in with a passkey</button>}
         <footer>{initial && (invite ? 'Already set up? ' : 'Have an invitation? ')}
           <button type="button" disabled={busy} onClick={() => { reset(); if (initial) setInvite(!invite) }}>
             {initial ? invite ? 'Sign in' : 'Sign up' : 'Start over'}
