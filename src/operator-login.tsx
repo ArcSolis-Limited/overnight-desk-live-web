@@ -1,8 +1,10 @@
+import { PasswordRecovery } from './password-recovery'
 import './operator-login.css'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { confirmSignIn, getCurrentUser, signIn, signOut } from 'aws-amplify/auth'
 
 export function OperatorLogin({ children, guest }: { children: (logout: () => void) => ReactNode; guest: (signIn: () => void) => ReactNode }) {
+  const [recovering,setRecovering] = useState(false)
   const [showSignIn, setShowSignIn] = useState(false)
   const [invite, setInvite] = useState(false)
   const [visible, setVisible] = useState(false)
@@ -82,7 +84,7 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
           </div>)}
         </div>
       </div>
-      <form onSubmit={submit} key={step}>
+      {recovering ? <PasswordRecovery initialEmail={email} onBack={() => setRecovering(false)}/> : <form onSubmit={submit} key={step}>
         <button type="button" disabled={busy} onClick={() => { reset(); setInvite(false); setShowSignIn(false) }}>← Back</button>
         <h1>{title}</h1>
         <p>{initial ? invite ? 'Enter your invited email and temporary password.' : 'Sign in to Overnight Desk Live.' :
@@ -119,12 +121,13 @@ export function OperatorLogin({ children, guest }: { children: (logout: () => vo
           }catch{setError('Passkey sign-in could not be completed. Continue with your password.')}
           finally{setBusy(false)}
         }}>Sign in with a passkey</button>}
+        {initial && !invite && <button type="button" disabled={busy} onClick={()=>{reset();setRecovering(true)}}>Forgot password?</button>}
         <footer>{initial && (invite ? 'Already set up? ' : 'Have an invitation? ')}
           <button type="button" disabled={busy} onClick={() => { reset(); if (initial) setInvite(!invite) }}>
             {initial ? invite ? 'Sign in' : 'Sign up' : 'Start over'}
           </button>
         </footer>
-      </form>
+      </form>}
     </div>
   </main>
 }

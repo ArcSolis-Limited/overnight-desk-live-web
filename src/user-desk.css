@@ -1,0 +1,9 @@
+.user-desk { max-width: 1120px; }
+.user-desk-tabs, .user-desk-actions, .user-desk-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-block: 12px; }
+.user-desk select { color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+.user-desk-form label { display: grid; gap: 4px; min-width: 0; }
+.user-desk-form .user-desk-check { display: flex; align-items: center; }
+.user-desk-form .user-desk-check input { width: auto; }
+.user-desk-table { overflow: auto; margin: 12px 0; }
+.user-desk-table table { width: 100%; }
+.user-desk-table td { overflow-wrap: anywhere; }

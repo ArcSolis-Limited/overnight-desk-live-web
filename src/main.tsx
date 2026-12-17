@@ -1,3 +1,5 @@
+import { initializeDeskSigners, UserDesk } from './user-desk'
+import { Wallets } from './wallets'
 import { NotificationMenu, Notifications, clearNotificationHistory, useNotifications } from './notifications'
 import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
 import { useGroupRef } from 'react-resizable-panels'
@@ -383,6 +385,8 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
         writePreference('overnight-live-chain', next.id)
       }}/>
       <div className="top-actions">
+      {authenticated && import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
+      {authenticated && <a href="?page=wallets">Wallets</a>}
       <NotificationMenu watchControl={pool && <button type="button" onClick={() => {
         const next = watched.includes(detailsKey) ? watched.filter(key => key !== detailsKey) : [...watched, detailsKey]
         previousLiquidity.current.delete(detailsKey)
@@ -425,11 +429,41 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
   </div>
 }
 
+function SignedInDesk({ signOut }: { signOut: () => void }) {
+  const [operator, setOperator] = useState<boolean>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    fetchAuthSession().then(session => {
+      if (!active) return
+      const token = session.tokens?.accessToken
+      if (!token) { setError('Sign in again to continue.'); return }
+      const groups = token.payload['cognito:groups']
+      const isOperator = Array.isArray(groups) && groups.includes('SuperUsers')
+      if (isOperator || !import.meta.env.VITE_DESK_TENANT_URL) {
+        setOperator(isOperator)
+        return
+      }
+      void initializeDeskSigners().catch(() => {
+        // The desk remains available. A later sign-in retries recoverable provisioning.
+      }).finally(() => { if (active) setOperator(false) })
+    }).catch(() => { if (active) setError('Unable to verify your session.') })
+    return () => { active = false }
+  }, [])
+  const page = new URLSearchParams(location.search).get('page')
+  if (operator === undefined) return <main className="shell offline">
+    <p role="status">{error || 'Opening your desk…'}</p>{error && <button onClick={signOut}>Sign out</button>}
+  </main>
+  if (page === 'wallets') return <Wallets signOut={signOut} operator={operator}/>
+  if (!operator || page === 'desk') return <UserDesk signOut={signOut} operator={operator}/>
+  return <Dashboard authenticated onAuth={signOut}/>
+}
+
 createRoot(document.getElementById('root')!).render(<StrictMode>
   {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
     const endSession = () => { clearNotificationHistory(); signOut() }
     if (['security','profile','account','billing','api','settings'].includes(new URLSearchParams(location.search).get('page') || '')) return <AccountPage logout={endSession}/>
-    return <Notifications><Dashboard authenticated onAuth={endSession}/></Notifications>
+    return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
   }}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
 </StrictMode>)
