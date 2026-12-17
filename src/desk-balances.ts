@@ -6,7 +6,8 @@ import { chains, type Chain } from './markets'
 
 export type Network = Chain['id']
 export type WalletAddresses = Partial<Record<Network, string>>
-export type NetworkBalance = { native?: string; eth?: string; usdt?: string }
+export type NetworkBalance = { native?: string; eth?: string; usdt?: string; partial?: boolean }
+type NetworkWallets = Partial<Record<Network, string | string[]>>
 
 export function withdrawalWallets(): WalletAddresses {
   try {
@@ -18,7 +19,7 @@ export function withdrawalWallets(): WalletAddresses {
   }
 }
 
-const networkIds: Record<Network, number> = { arc: 5042, base: base.id, bsc: bsc.id, eth: mainnet.id, elysium: 99901, robinhood: 4663 }
+export const networkIds: Record<Network, number> = { arc: 5042, base: base.id, bsc: bsc.id, eth: mainnet.id, elysium: 99901, robinhood: 4663 }
 const rpc: Partial<Record<Network, string>> = {
   arc: import.meta.env.VITE_DESK_ARC_PUBLIC_RPC,
   base: base.rpcUrls.default.http[0], bsc: bsc.rpcUrls.default.http[0],
@@ -44,7 +45,7 @@ async function networkClient(chain: Network, signal: AbortSignal) {
   return client
 }
 
-export function useDeskBalances(addresses: WalletAddresses, enabled: boolean) {
+export function useDeskBalances(addresses: NetworkWallets, enabled: boolean) {
   const [snapshot, setSnapshot] = useState<{ key: string; rows: Partial<Record<Network, NetworkBalance>> }>()
   const key = JSON.stringify(Object.entries(addresses).sort())
   useEffect(() => {
@@ -53,24 +54,33 @@ export function useDeskBalances(addresses: WalletAddresses, enabled: boolean) {
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
-      const wallets = JSON.parse(key) as [Network, string][]
-      const results = await Promise.all(wallets.map(async ([network, wallet]) => {
+      const wallets = JSON.parse(key) as [Network, string | string[]][]
+      const results = await Promise.all(wallets.map(async ([network, wallets]) => {
+        const addresses = [wallets].flat().filter((wallet): wallet is Address => isAddress(wallet, { strict: false }))
         const balances: NetworkBalance = {}
-        if (isAddress(wallet, { strict: false })) {
-          try {
-            const client = await networkClient(network, signal)
-            const token = usdt[network]
-            const native = client.getBalance({ address: wallet }).then(amount => {
-              balances.native = formatEther(amount)
-              if (nativeIsEth(network)) balances.eth = balances.native
-            })
-            const tether = token && isAddress(token, { strict: false }) && Promise.all([
-              client.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] }),
-              client.readContract({ address: token, abi: erc20Abi, functionName: 'decimals' }),
-            ]).then(([amount, decimals]) => { balances.usdt = formatUnits(amount, decimals) })
-            await Promise.allSettled(tether ? [native, tether] : [native])
-          } catch { /* Keep unavailable values blank. */ }
-        }
+        if (!addresses.length) return [network, balances] as const
+        try {
+          const client = await networkClient(network, signal)
+          async function sum(read: (address: Address) => Promise<bigint>) {
+            const results = await Promise.allSettled(addresses.map(read))
+            const amounts = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+            if (amounts.length < addresses.length) balances.partial = true
+            if (amounts.length) return amounts.reduce((total, amount) => total + amount, 0n)
+          }
+          const native = sum(address => client.getBalance({ address })).then(amount => {
+            if (amount === undefined) return
+            balances.native = formatEther(amount)
+            if (nativeIsEth(network)) balances.eth = balances.native
+          })
+          const token = usdt[network]
+          const tether = token && isAddress(token, { strict: false }) && Promise.all([
+            sum(wallet => client.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] })),
+            client.readContract({ address: token, abi: erc20Abi, functionName: 'decimals' }),
+          ]).then(([amount, decimals]) => {
+            if (amount !== undefined) balances.usdt = formatUnits(amount, decimals)
+          })
+          await Promise.allSettled(tether ? [native, tether] : [native])
+        } catch { /* Keep unavailable values blank. */ }
         return [network, balances] as const
       }))
       if (controller.signal.aborted) return
@@ -83,20 +93,85 @@ export function useDeskBalances(addresses: WalletAddresses, enabled: boolean) {
   return snapshot?.key === key ? snapshot.rows : undefined
 }
 
-async function readPrices(chain: Network, signal: AbortSignal) {
-  const id = priceIds[chain]
+async function fetchPrices(ids: string[], signal: AbortSignal) {
   const url = new URL('https://api.coingecko.com/api/v3/simple/price')
-  url.search = new URLSearchParams({ ids: [...new Set([id, 'tether', 'ethereum'])].join(','), vs_currencies: 'usd', include_last_updated_at: 'true' }).toString()
+  url.search = new URLSearchParams({ ids: [...new Set(ids)].join(','), vs_currencies: 'usd', include_last_updated_at: 'true' }).toString()
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error('Pricing unavailable')
-  const prices = await response.json()
-  const price = (key: string) => {
-    const amount = Number(prices[key]?.usd)
-    const timestamp = Number(prices[key]?.last_updated_at) * 1000
-    if (!(amount > 0 && Number.isFinite(amount) && timestamp > Date.now() - 300_000 && timestamp <= Date.now() + 30_000)) throw new Error('Pricing unavailable')
-    return { amount: parseUnits(amount.toFixed(8), 8), timestamp }
+  const quotes = await response.json()
+  const now = Date.now()
+  return Object.fromEntries(ids.flatMap(id => {
+    const amount = Number(quotes[id]?.usd)
+    const timestamp = Number(quotes[id]?.last_updated_at) * 1000
+    return amount > 0 && Number.isFinite(amount) && timestamp > now - 300_000 && timestamp <= now + 30_000
+      ? [[id, { amount: parseUnits(amount.toFixed(8), 8), timestamp }]] : []
+  }))
+}
+
+export type PortfolioRow = { chain: Chain; addresses: string[]; balance?: NetworkBalance; usd?: number; partial: boolean }
+
+export function summarizePortfolio(rows: PortfolioRow[]) {
+  const valued = rows.filter(row => row.usd !== undefined)
+  return {
+    usd: valued.length ? valued.reduce((sum, row) => sum + (row.usd ?? 0), 0) : undefined,
+    partial: rows.some(row => row.partial),
   }
-  const native = price(id), ether = price('ethereum'), tether = price('tether')
+}
+
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+export function formatPortfolioUsd(usd: number | undefined, partial = false) {
+  return usd === undefined ? '—' : (partial ? '≈' : '') + dollars.format(usd)
+}
+
+export function useDeskPortfolio(addresses: WalletAddresses | undefined, withdrawalAddresses?: WalletAddresses) {
+  const wallets = Object.fromEntries(chains.flatMap(({ id }) => {
+    const addressesOnChain = [...new Set([addresses?.[id], withdrawalAddresses?.[id]]
+      .filter((address): address is string => !!address && isAddress(address, { strict: false }))
+      .map(address => address.toLowerCase()))]
+    return addressesOnChain.length ? [[id, addressesOnChain]] : []
+  })) as Partial<Record<Network, string[]>>
+  const balances = useDeskBalances(wallets, Boolean(addresses))
+  const [prices, setPrices] = useState<Awaited<ReturnType<typeof fetchPrices>>>({})
+  const ids = [...new Set(chains.flatMap(({ id }) => wallets[id] ? [priceIds[id], ...(usdt[id] ? ['tether'] : [])] : []))].join(',')
+  useEffect(() => {
+    if (!ids) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      const quotes = await fetchPrices(ids.split(','), AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])).catch(() => ({}))
+      if (controller.signal.aborted) return
+      setPrices(previous => ({ ...previous, ...quotes }))
+      timer = setTimeout(refresh, 60_000)
+    }
+    void refresh()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [ids])
+
+  function value(balance: string | undefined, id: string) {
+    if (balance === undefined) return
+    if (Number(balance) === 0) return 0
+    const quote = prices[id]
+    if (quote && Date.now() - quote.timestamp < 300_000) return Number(balance) * Number(quote.amount) / 1e8
+  }
+
+  return chains.map((chain): PortfolioRow => {
+    const { id } = chain
+    const addresses = wallets[id] ?? []
+    const balance = balances?.[id]
+    const native = value(balance?.native, priceIds[id])
+    const tether = usdt[id] ? value(balance?.usdt, 'tether') : 0
+    return { chain, addresses, balance,
+      usd: native === undefined && (tether === undefined || !usdt[id]) ? undefined : (native ?? 0) + (tether ?? 0),
+      partial: addresses.length > 0 && (Boolean(balance?.partial) || native === undefined || tether === undefined),
+    }
+  })
+}
+
+async function readPrices(chain: Network, signal: AbortSignal) {
+  const id = priceIds[chain]
+  const prices = await fetchPrices([id, 'ethereum', 'tether'], signal)
+  const native = prices[id], ether = prices.ethereum, tether = prices.tether
+  if (!native || !ether || !tether) throw new Error('Pricing unavailable')
   return { native: native.amount, ether: ether.amount, tether: tether.amount,
     expires: Math.min(native.timestamp, ether.timestamp, tether.timestamp) + 300_000 }
 }

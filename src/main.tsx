@@ -1,5 +1,4 @@
 import { initializeDeskSigners, loadManagedAddresses, UserDesk } from './user-desk'
-import { Wallets } from './wallets'
 import { NotificationMenu, Notifications, clearNotificationHistory, useNotifications } from './notifications'
 import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
 import { useGroupRef } from 'react-resizable-panels'
@@ -11,7 +10,7 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import {AccountMenu, AccountPage} from './account'
 import { ThemeSwitcher, type ThemePreference } from './ui'
-import { PoolChart, RiskPanel, WalletFloat, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
+import { PoolChart, RiskPanel, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
   type Activity, type Pending, type Pool, type Position, type TradeData } from './workspace'
@@ -19,7 +18,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 import { ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
-import { withdrawalWallets, type WalletAddresses } from './desk-balances'
+import { useDeskPortfolio, withdrawalWallets, type PortfolioRow, type WalletAddresses } from './desk-balances'
 import {
   withdrawalMutation,
   withdrawalReadQuery,
@@ -83,7 +82,6 @@ const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
 const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 const themeKey = 'overnight-theme'
-const walletPanelKey = 'overnight-live-wallet-panel'
 const authorityWallets = withdrawalWallets()
 
 function initialTheme(): ThemePreference {
@@ -116,7 +114,6 @@ function DeskHeader({ authenticated, onAuth, network, watchControl, theme }: {
   return <header className="top"><div className="shell top-inner"><Brand/>{network}
     <div className="top-actions">
       {authenticated && import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
-      {authenticated && <a href="?page=wallets">Wallets</a>}
       <NotificationMenu watchControl={watchControl}/>
       <ThemeSwitcher value={theme.preference} onChange={theme.choose}/>
       <AccountMenu authenticated={authenticated} onAuth={onAuth}/>
@@ -124,36 +121,91 @@ function DeskHeader({ authenticated, onAuth, network, watchControl, theme }: {
   </div></header>
 }
 
-function DeskPage({ signOut, children }: { signOut: () => void; children: React.ReactNode }) {
-  const theme = useTheme()
-  const [wallets, setWallets] = useState<WalletAddresses>({})
+async function readWithdrawal(id: string) {
+  const result = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
+    query: withdrawalReadQuery,
+    variables: { id },
+  })
+  return result.data?.readWithdrawal ?? null
+}
+
+async function saveWithdrawal(draft: WithdrawalDraft) {
+  const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
+    query: withdrawalMutation,
+    variables: {
+      withdrawal: {
+        chain: withdrawalEnum(draft.chain),
+        amount: draft.amount,
+        destination: draft.destination,
+        requestedAt: new Date().toISOString(),
+      },
+    },
+  })
+  const created = result.data?.requestWithdrawal
+  if (!created) throw new Error('Withdrawal request failed.')
+  return created
+}
+
+const operatorWithdrawal = { saveWithdrawal, readWithdrawal, addresses: authorityWallets }
+
+function useWalletDetails(operator: boolean | undefined, walletRevision: number) {
+  const [addresses, setAddresses] = useState<WalletAddresses>({})
+  const [robinhoodLimit, setRobinhoodLimit] = useState<string>()
   useEffect(() => {
+    if (operator === undefined) return
     const controller = new AbortController()
-    void loadManagedAddresses(controller.signal).then(value => {
-      if (!controller.signal.aborted) setWallets(value)
-    }).catch(() => {})
-    return () => controller.abort()
-  }, [])
+    async function refresh() {
+      if (!operator) {
+        const managed = await loadManagedAddresses(controller.signal).catch(() => undefined)
+        if (managed && !controller.signal.aborted) setAddresses(managed)
+        return
+      }
+      const states = await Promise.allSettled(chains.map(async network => {
+        const key = network.id === 'eth' ? 'ethereum' : network.id
+        const result = await graphqlRequest<{ getStatus: string | null }>({
+          query: 'query WalletAddress($key: String!) { getStatus(key: $key) }', variables: { key },
+        })
+        const output = result.data?.getStatus ? JSON.parse(result.data.getStatus) as Snapshot : null
+        return { network: network.id, address: output?.wallet, limit: output?.limits?.maxWithdrawalEth }
+      }))
+      if (controller.signal.aborted) return
+      const updates = states.flatMap(state => state.status === 'fulfilled' ? [state.value] : [])
+      const robinhood = updates.find(update => update.network === 'robinhood')
+      if (robinhood) setRobinhoodLimit(robinhood.limit)
+      setAddresses(previous => {
+        const next = { ...previous }
+        for (const { network, address } of updates) {
+          if (address) next[network] = address
+          else delete next[network]
+        }
+        return next
+      })
+    }
+    void refresh()
+    const timer = setInterval(refresh, 120_000)
+    return () => { controller.abort(); clearInterval(timer) }
+  }, [operator, walletRevision])
+  return { addresses, robinhoodLimit }
+}
+
+function DeskPage({ signOut, portfolio, withdrawal, children }: {
+  signOut: () => void; portfolio: PortfolioRow[]; withdrawal?: React.ComponentProps<typeof DeskFooter>['withdrawal']; children: React.ReactNode
+}) {
+  const theme = useTheme()
   return <div className="desk-layout">
     <DeskHeader authenticated onAuth={signOut} theme={theme}/>
     <div className="desk-scroll desk-secondary">{children}</div>
-    <DeskFooter walletAddresses={wallets} appearance={<DeskAppearance key={theme.theme} theme={theme.theme}/>}/>
+    <DeskFooter portfolio={portfolio} withdrawal={withdrawal}
+      appearance={<DeskAppearance key={theme.theme} theme={theme.theme}/>}/>
   </div>
 }
 
-function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: () => void }) {
+function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
+  authenticated: boolean; onAuth: () => void; portfolio?: PortfolioRow[]; withdrawal?: React.ComponentProps<typeof DeskFooter>['withdrawal']
+}) {
   const { theme, preference, choose } = useTheme()
   const columnGroup = useGroupRef()
   const rowGroup = useGroupRef()
-  const lockWallet = useRef<() => Promise<void>>()
-  const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
-  const [walletOpen, setWalletOpen] = useState(() => readPreference(walletPanelKey) === 'open')
-  const walletButton = useRef<HTMLButtonElement>(null)
-  function showWallet(open: boolean) {
-    setWalletOpen(open)
-    writePreference(walletPanelKey, open ? 'open' : 'minimized')
-    if (!open) walletButton.current?.focus()
-  }
   const { notify: alert } = useNotifications()
   const lastActivity = useRef<{ chain: string; newest: number }>()
   const notify = useCallback((text: string) => alert('settings', text), [alert])
@@ -213,7 +265,6 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
   }, [authenticated, chain.id, poolAddress])
   const detailsKey = chain.id + ':' + poolAddress
   const activity = data?.activity ?? []
-  const [walletAddresses, setWalletAddresses] = useState<WalletAddresses>({})
   const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
   const workerCandles = poolAddress ? marketSnapshot?.chartData?.[poolAddress] : undefined
   const cachedCandles = workerCandles?.candles.length && Date.now() - Date.parse(workerCandles.checkedAt) < 180_000
@@ -339,37 +390,6 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
     }
   }
   
-  const readWithdrawal = useCallback(async (id: string) => {
-    const result = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
-      query: withdrawalReadQuery,
-      variables: { id },
-    })
-    if (result.errors?.length) {
-      throw new Error(result.errors[0]?.message ?? "Couldn't read withdrawal status.")
-    }
-    return result.data?.readWithdrawal ?? null
-  }, [])
-
-  const saveWithdrawalDraft = useCallback(async (draft: WithdrawalDraft) => {
-    const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
-      query: withdrawalMutation,
-      variables: {
-        withdrawal: {
-          chain: withdrawalEnum(draft.chain),
-          amount: draft.amount,
-          destination: draft.destination,
-          requestedAt: new Date().toISOString(),
-        },
-      },
-    })
-    if (result.errors?.length) {
-      throw new Error(result.errors[0]?.message ?? 'Withdrawal request failed.')
-    }
-    const created = result.data?.requestWithdrawal
-    if (!created) throw new Error('Withdrawal request failed.')
-    return created
-  }, [])
-
   useEffect(() => {
     if (!data) return
     const previous = lastActivity.current
@@ -408,32 +428,6 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
     }
   }, [visiblePools, watched, liquidityFloor, chain, marketSnapshot, publicPools, alert])
 
-  useEffect(() => {
-    if (!authenticated) return
-    let disposed = false
-    async function readWallets() {
-      const states = await Promise.allSettled(chains.map(async network => {
-        const key = network.id === 'eth' ? 'ethereum' : network.id
-        const result = await graphqlRequest<{ getStatus: string | null }>({
-          query: 'query WalletAddress($key: String!) { getStatus(key: $key) }', variables: { key },
-        })
-        const output = result.data?.getStatus ? JSON.parse(result.data.getStatus) as Snapshot : null
-        return [network.id, output?.wallet] as const
-      }))
-      if (!disposed) setWalletAddresses(previous => {
-        const next = { ...previous }
-        for (const state of states) if (state.status === 'fulfilled') {
-          const [network, address] = state.value
-          next[network] = address
-        }
-        return next
-      })
-    }
-    void readWallets()
-    const timer = setInterval(readWallets, 120_000)
-    return () => { disposed = true; clearInterval(timer) }
-  }, [authenticated])
-
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = isRobinhood
     ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
@@ -441,7 +435,7 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
       : publicPools?.chain !== chain.id ? 'Connecting' : publicPools.failed ? 'Feed unavailable' : 'Market data'
   const position = data?.mode === 'live' && data?.position && (data.position.pool ? data.position.pool === pool?.pool : data.position.name === pool?.name)
     ? data.position : null
-  const pending = data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
+  const pending = data?.mode === 'live' ? data.pending : null
 
   const poolFeedFailed = publicPools?.chain === chain.id && publicPools.failed
   const serviceDetails = [
@@ -454,7 +448,6 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
   ].filter((message): message is string => Boolean(message))
   const disconnected = data?.stage === 'disconnected' || (Boolean(error) && !data) || (poolFeedFailed && !visiblePools.length && !data)
   const tone = disconnected ? 'disconnected' : serviceDetails.length ? 'degraded' : status === 'running' ? 'good' : undefined
-  const activeWallets = { ...walletAddresses, ...(data?.wallet ? { [chain.id]: data.wallet } : {}), ...authorityWallets }
 
   return <div className="desk-layout">
     <DeskHeader authenticated={authenticated} onAuth={onAuth} theme={{ preference, theme, choose }}
@@ -488,19 +481,16 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/></div>
         </>}/>
     </div></main>
-    <DeskFooter walletAddresses={authenticated ? activeWallets : undefined} tone={tone} details={serviceDetails}
+    <DeskFooter portfolio={portfolio} tone={tone} details={serviceDetails}
+      withdrawal={withdrawal}
       appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={disconnected ? 'Disconnected' : tone === 'degraded' ? 'Degraded' : authenticated ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
-            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
-      walletOpen={walletOpen} walletButton={walletButton} onWallet={authenticated ? () => showWallet(!walletOpen) : undefined}/>
-    {authenticated && <WalletFloat theme={theme} registerLock={registerWalletLock}
-      open={walletOpen} minimize={() => showWallet(false)}
-      saveWithdrawal={saveWithdrawalDraft} readWithdrawal={readWithdrawal}
-      maxWithdrawal={isRobinhood ? data?.limits?.maxWithdrawalEth : undefined} addresses={authorityWallets} notify={text => alert('wallet', text, { kind: 'success' })}/>}
+            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}/>
   </div>
 }
 
 function SignedInDesk({ signOut }: { signOut: () => void }) {
   const [operator, setOperator] = useState<boolean>()
+  const [walletRevision, setWalletRevision] = useState(0)
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
@@ -510,29 +500,33 @@ function SignedInDesk({ signOut }: { signOut: () => void }) {
       if (!token) { setError('Sign in again to continue.'); return }
       const groups = token.payload['cognito:groups']
       const isOperator = Array.isArray(groups) && groups.includes('SuperUsers')
-      if (isOperator || !import.meta.env.VITE_DESK_TENANT_URL) {
-        setOperator(isOperator)
-        return
-      }
-      void initializeDeskSigners().catch(() => {
+      setOperator(isOperator)
+      if (isOperator || !import.meta.env.VITE_DESK_TENANT_URL) return
+      void initializeDeskSigners().then(() => {
+        if (active) setWalletRevision(value => value + 1)
+      }).catch(() => {
         // The desk remains available. A later sign-in retries recoverable provisioning.
-      }).finally(() => { if (active) setOperator(false) })
+      })
     }).catch(() => { if (active) setError('Unable to verify your session.') })
     return () => { active = false }
   }, [])
+  const { addresses, robinhoodLimit } = useWalletDetails(operator, walletRevision)
+  const portfolio = useDeskPortfolio(operator === undefined ? undefined : addresses, operator ? authorityWallets : undefined)
+  const withdrawal = operator ? { ...operatorWithdrawal, maxWithdrawal: robinhoodLimit } : undefined
   const page = new URLSearchParams(location.search).get('page')
   if (operator === undefined) return <main className="shell offline">
     <p role="status">{error || 'Opening your desk…'}</p>{error && <button onClick={signOut}>Sign out</button>}
   </main>
-  if (page === 'wallets') return <DeskPage signOut={signOut}><Wallets/></DeskPage>
-  if (!operator || page === 'desk') return <DeskPage signOut={signOut}><UserDesk/></DeskPage>
-  return <Dashboard authenticated onAuth={signOut}/>
+  const settings = ['security','profile','account','billing','api','settings'].includes(page ?? '')
+  if (settings || !operator || page === 'desk') return <DeskPage signOut={signOut} portfolio={portfolio} withdrawal={withdrawal}>
+    {settings ? <AccountPage logout={signOut}/> : <UserDesk portfolio={portfolio} managedAddresses={operator ? {} : addresses}/>}
+  </DeskPage>
+  return <Dashboard authenticated onAuth={signOut} portfolio={portfolio} withdrawal={withdrawal}/>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
   {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
     const endSession = () => { clearNotificationHistory(); signOut() }
-    if (['security','profile','account','billing','api','settings'].includes(new URLSearchParams(location.search).get('page') || '')) return <Notifications><DeskPage signOut={endSession}><AccountPage logout={endSession}/></DeskPage></Notifications>
     return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
   }}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}

@@ -1,19 +1,13 @@
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { useEffect, useState, type FormEvent } from 'react'
-import { createWalletClient, custom } from 'viem'
 import { chains } from './markets'
 import { CoinIcon } from './terminal-controls'
 import { Button } from './ui'
-import type { WalletAddresses } from './desk-balances'
-import './wallets.css'
+import { formatPortfolioUsd, networkIds, summarizePortfolio, type Network, type PortfolioRow, type WalletAddresses } from './desk-balances'
+import { ManagedWallets, PortfolioBalances } from './desk-portfolio'
 import './user-desk.css'
 
 const endpoint = import.meta.env.VITE_DESK_TENANT_URL
-const networks = [
-  { id: 1, label: 'Ethereum', market: 'eth' },
-  { id: 4663, label: 'Robinhood', market: 'robinhood' },
-  { id: 99901, label: 'Elysium', market: 'elysium' },
-]
 const sections = ['Positions', 'Orders', 'Transactions', 'Wallets', 'Portfolio'] as const
 type Section = typeof sections[number]
 type DeskRow = Record<string, string | number | boolean | null> & { recordId: string }
@@ -35,9 +29,8 @@ async function request<T>(query?: URLSearchParams, action?: object, signal?: Abo
   return result
 }
 
-const fields: Record<Section, [string, string][]> = {
-  Wallets: [['kind', 'Type'], ['address', 'Owner address'], ['signerAddress', 'Signer address'], ['state', 'Status']],
-  Portfolio: [['recordedAt', 'Recorded'], ['totalUsd', 'Value (USD)']],
+type LedgerSection = Exclude<Section, 'Wallets' | 'Portfolio'>
+const fields: Record<LedgerSection, [string, string][]> = {
   Positions: [['token', 'Asset'], ['quantity', 'Quantity'], ['state', 'Status'], ['updatedAt', 'Updated']],
   Orders: [['side', 'Side'], ['token', 'Asset'], ['amount', 'Amount'], ['state', 'Status']],
   Transactions: [['hash', 'Transaction'], ['to', 'Recipient'], ['valueWei', 'Value (wei)'], ['state', 'Status']],
@@ -47,7 +40,6 @@ function cell(field: string, value: unknown) {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value !== 'string' && typeof value !== 'number') return '—'
   if (field === 'state' && value === 'inactive') return 'Ready for delegation'
-  if (field === 'kind') return value === 'delegation-signer' ? 'Delegation signer' : value === 'managed-wallet' ? 'Managed wallet' : 'Verified owner wallet'
   if (field.endsWith('At') && typeof value === 'string') return new Date(value).toLocaleString()
   return value
 }
@@ -74,9 +66,9 @@ export async function loadManagedAddresses(signal: AbortSignal): Promise<WalletA
   if (!endpoint) return addresses
   const wallets = await loadSection('wallets', signal)
   for (const row of wallets) {
-    const network = networks.find(item => item.id === row.chainId)
+    const network = chains.find(item => networkIds[item.id] === row.chainId)
     if (network && row.kind === 'managed-wallet' && row.state === 'ready' && typeof row.address === 'string') {
-      addresses[network.market as keyof WalletAddresses] = row.address
+      addresses[network.id] = row.address
     }
   }
   return addresses
@@ -90,36 +82,34 @@ export async function initializeDeskSigners() {
   }
 }
 
-export function UserDesk() {
+export function UserDesk({ portfolio, managedAddresses }: { portfolio: PortfolioRow[]; managedAddresses: WalletAddresses }) {
   const [section, setSection] = useState<Section>('Positions')
   const [page, setPage] = useState<Page>()
-  const [wallets, setWallets] = useState<DeskRow[]>([])
   const [revision, setRevision] = useState(0)
   const [transactions, setTransactions] = useState<DeskRow[]>()
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
   const [busy, setBusy] = useState(false)
-  const [network, setNetwork] = useState<(typeof chains)[number]['id'] | 'all'>('all')
-  const [selectedAddress, setSelectedAddress] = useState('')
-  const selectedNetwork = networks.find(item => item.market === network)
-  const chainWallets = wallets.filter(row => row.kind === 'connected-owner' && row.chainId === selectedNetwork?.id)
-  const address = chainWallets.find(row => row.address === selectedAddress)?.address ?? chainWallets[0]?.address
+  const [network, setNetwork] = useState<Network | 'all'>('all')
+  const ledgerSection = section === 'Wallets' || section === 'Portfolio' ? undefined : section
+  const chainId = network === 'all' ? undefined : networkIds[network]
+  const address = network === 'all' ? undefined : managedAddresses[network]
+  const filteredPortfolio = portfolio.filter(row => network === 'all' || row.chain.id === network)
+  const total = summarizePortfolio(filteredPortfolio)
 
   useEffect(() => {
+    if (!ledgerSection) return
     const abort = new AbortController()
     setPage(undefined)
     setError('')
-    loadSection(section.toLowerCase(), abort.signal).then(records => {
+    loadSection(ledgerSection.toLowerCase(), abort.signal).then(records => {
       if (!abort.signal.aborted) setPage({ records })
     }).catch(failure => { if (!abort.signal.aborted) setError(failure.message) })
     return () => abort.abort()
-  }, [section, revision])
+  }, [ledgerSection, revision])
 
   useEffect(() => {
     const abort = new AbortController()
-    void loadSection('wallets', abort.signal).then(records => {
-      if (!abort.signal.aborted) setWallets(records)
-    }).catch(() => { if (!abort.signal.aborted) setWallets([]) })
     void loadSection('transactions', abort.signal).then(records => {
       if (!abort.signal.aborted) setTransactions(records)
     }).catch(() => {})
@@ -166,20 +156,6 @@ export function UserDesk() {
     }
   }
 
-  async function linkWallet() {
-    if (!selectedNetwork) throw new Error('Choose a supported network first.')
-    const browser = (window as Window & { ethereum?: Parameters<typeof custom>[0] }).ethereum
-    if (!browser) throw new Error('Open your wallet extension to verify an owner address.')
-    const client = createWalletClient({ transport: custom(browser, { retryCount: 0 }) })
-    const [account] = await client.requestAddresses()
-    if (!account) throw new Error('Choose a wallet account.')
-    const info = { chainId: selectedNetwork?.id, address: account }
-    const challenge = await request<{ nonce: string; message: string }>(undefined, { ...info, action: 'wallet-challenge' })
-    const signature = await client.signMessage({ account, message: challenge.message })
-    await request(undefined, { ...info, action: 'verify-wallet', nonce: challenge.nonce, signature })
-    setSelectedAddress(account)
-  }
-
   function submit(event: FormEvent<HTMLFormElement>, action: string, success: string) {
     event.preventDefault()
     const values = new FormData(event.currentTarget)
@@ -187,15 +163,14 @@ export function UserDesk() {
       const payload = action === 'save-draft'
         ? { address, token: values.get('token'), side: values.get('side'), amount: values.get('amount') }
         : { address, hash: values.get('hash') }
-      await request(undefined, { ...payload, action, chainId: selectedNetwork?.id })
+      await request(undefined, { ...payload, action, chainId })
     }, success)
   }
 
-  const rows = page?.records.filter(row => (network === 'all' || selectedNetwork?.id === row.chainId) &&
+  const rows = page?.records.filter(row => (chainId === undefined || chainId === row.chainId) &&
     (section !== 'Positions' || ['open', 'active', 'partially-closed'].includes(String(row.state))))
-  const visibleWallets = wallets.filter(row => network === 'all' || row.chainId === selectedNetwork?.id)
-  const visibleTrades = transactions?.filter(row => network === 'all' || row.chainId === selectedNetwork?.id)
-  const networkDetails = (row: DeskRow) => chains.find(item => item.id === networks.find(net => net.id === row.chainId)?.market)
+  const visibleTrades = transactions?.filter(row => chainId === undefined || chainId === row.chainId)
+  const networkDetails = (row: DeskRow) => chains.find(item => networkIds[item.id] === row.chainId)
   return <main className="shell user-desk">
     <div className="user-desk-heading"><h1>My desk</h1>
       <div className="desk-network-filter" role="group" aria-label="Filter My desk by network">
@@ -207,7 +182,7 @@ export function UserDesk() {
       </div>
     </div>
     <div className="user-desk-summary">
-      <div><span>Wallets</span><strong>{visibleWallets.filter(row => Boolean(row.address)).length}</strong></div>
+      <div><span>Wallet balance</span><strong>{formatPortfolioUsd(total.usd, total.partial)}</strong></div>
       <div><span>Open positions</span><strong>{section === 'Positions' && rows ? rows.length : '—'}</strong></div>
       <div><span>Recorded transactions</span><strong>{visibleTrades?.length ?? '—'}</strong></div>
     </div>
@@ -220,21 +195,13 @@ export function UserDesk() {
     {error && <p role="alert">{error}</p>}
     <div className={section === 'Positions' ? 'user-desk-columns' : undefined}><section className="wallet-panel">
       <h2>{section === 'Positions' ? 'Open positions' : section}</h2>
-      {section === 'Portfolio' && network === 'all' && <div className="user-desk-actions">
-        <button type="button" disabled={busy} onClick={() => void run(async () => {
-          const { state } = await request<{ state: string }>(undefined, { action: 'capture-portfolio' })
-          if (state !== 'recorded') throw new Error('No wallets are available for portfolio valuation.')
-        }, 'Today’s portfolio snapshot is ready.')}>Record today’s value</button>
-        <button type="button" disabled={busy} onClick={() => void exportPortfolio()}>Export portfolio value</button>
-      </div>}
-      {section === 'Wallets' && <div className="user-desk-actions">
-        <button disabled={busy || !endpoint || !selectedNetwork} onClick={() => void run(linkWallet, 'Wallet ownership verified.')}>Verify wallet ownership</button>
-      </div>}
-      {selectedNetwork && (section === 'Orders' || section === 'Transactions') && <label>Verified wallet <select value={String(address ?? '')}
-        disabled={busy || !address} onChange={event => setSelectedAddress(event.target.value)}>
-        {!address && <option value="">Verify a wallet on this network first</option>}
-        {chainWallets.map(row => <option key={row.recordId} value={String(row.address)}>{row.address}</option>)}
-      </select></label>}
+      {section === 'Portfolio' && <>
+        <PortfolioBalances rows={filteredPortfolio}/>
+        {endpoint && network === 'all' && <div className="user-desk-actions">
+          <button type="button" disabled={busy} onClick={() => void exportPortfolio()}>Export recorded history</button>
+        </div>}
+      </>}
+      {section === 'Wallets' && <ManagedWallets rows={filteredPortfolio}/>}
       {section === 'Orders' && address && <form className="user-desk-form" onSubmit={event => submit(event, 'save-draft', 'Draft saved for review.')}>
         <label>Side<select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
         <label>Token address<input name="token" required placeholder="0x…"/></label>
@@ -246,8 +213,8 @@ export function UserDesk() {
         <label>Transaction hash<input name="hash" required placeholder="0x…"/></label>
         <button disabled={busy}>Verify and add to history</button>
       </form>}
-      {page ? rows?.length ? <div className="user-desk-table"><table>
-        <thead><tr><th>Network</th>{fields[section].map(([key, title]) => <th key={key}>{title}</th>)}</tr></thead>
+      {ledgerSection && (page ? rows?.length ? <div className="user-desk-table"><table>
+        <thead><tr><th>Network</th>{fields[ledgerSection].map(([key, title]) => <th key={key}>{title}</th>)}</tr></thead>
         <tbody>{rows.map(row => {
           const network = networkDetails(row)
           const hash = typeof row.hash === 'string' && /^0x[a-f\d]{64}$/i.test(row.hash) ? row.hash : undefined
@@ -255,11 +222,11 @@ export function UserDesk() {
             <td>{network ? <span className="desk-network-name">
               <CoinIcon image={network.image} symbol={network.ticker} name={network.label} size="sm"/>
               {network.label}</span> : '—'}</td>
-            {fields[section].map(([key]) => <td key={key}>{key === 'hash' && network && hash
+            {fields[ledgerSection].map(([key]) => <td key={key}>{key === 'hash' && network && hash
               ? <a href={network.explorer + '/tx/' + hash} target="_blank" rel="noreferrer">{hash}</a> : cell(key, row[key])}</td>)}
           </tr>
         })}</tbody>
-      </table></div> : <p>No {section.toLowerCase()} recorded yet.</p> : !error && <p role="status">Loading…</p>}
+      </table></div> : <p>No {section.toLowerCase()} recorded yet.</p> : !error && <p role="status">Loading…</p>)}
       </section>
     {section === 'Positions' && <section className="wallet-panel">
       <h2>Activity</h2>

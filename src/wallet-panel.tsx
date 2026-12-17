@@ -3,6 +3,7 @@ import { Button, Input, Label, Progress, Trace, type TraceStep } from './ui'
 import { CoinIcon } from './terminal-controls'
 import * as Menubar from '@radix-ui/react-menubar'
 import { formatEther } from 'viem'
+import { ChevronDown } from 'lucide-react'
 import { decimalWei, convertWei, equivalent, nativeIsEth, useDeskBalances, useGasEstimate, useWithdrawalPrices, type WalletAddresses } from './desk-balances'
 import { chainImage, chainTicker } from './markets'
 import {
@@ -330,7 +331,7 @@ export function WalletPanel({
             <Menubar.Menu>
               <Menubar.Trigger className="desk-network-name" disabled={submitting}>
                 <CoinIcon image={chainImage(chain)} symbol={symbol} name={chainLabel(chain)} size="sm"/>
-                {chainLabel(chain)} <span aria-hidden="true">⌄</span>
+                <span>{chainLabel(chain)}</span><ChevronDown aria-hidden="true"/>
               </Menubar.Trigger>
               <Menubar.Portal><Menubar.Content className="chain-menu withdrawal-network-menu" align="start" sideOffset={5}>
                 {withdrawalNetworks.map(option => <Menubar.Item key={option.value} className="chain-menu-item"
