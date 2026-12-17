@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
+import type { ReactNode } from 'react'
+import { Switch, Button, Input, Label } from './ui'
 import { mfa, type State } from './mfa-client'
 import './two-factor.css'
 
-export function TwoFactor({ email }: {email:string}) {
+export function TwoFactor({ email, renderCode }: {email:string; renderCode:(uri:string)=>ReactNode}) {
   const [state, setState] = useState<State>()
   const [secret, setSecret] = useState('')
   const [error, setError] = useState('')
@@ -57,25 +58,24 @@ export function TwoFactor({ email }: {email:string}) {
     <div className="od-mfa-line">
       <span>Authenticator app · {state ? enabled ? 'On' : 'Off' : 'Unavailable'}</span>
       <span className="od-policy" tabIndex={locked?0:undefined} aria-describedby={locked?'policy-hint':undefined}>
-        <button type="button" role="switch" data-slot="switch" aria-label="Authenticator app"
-          aria-checked={Boolean(enabled)} disabled={locked||busy||!!secret||confirmDisable}
-          onClick={()=>enabled?setConfirmDisable(true):void change('start')}><span data-slot="switch-thumb"/></button>
+        <Switch label="Authenticator app" checked={Boolean(enabled)} disabled={locked||busy||!!secret||confirmDisable}
+          onChange={()=>enabled?setConfirmDisable(true):void change('start')}/>
         {locked&&<span id="policy-hint" role="tooltip">{help}</span>}
       </span>
     </div>
     {state&&locked&&<small>Managed by your administrator</small>}
-    {!locked&&enabled&&!secret&&!confirmDisable&&<button disabled={busy} onClick={()=>void change('start')}>Reset authenticator</button>}
+    {!locked&&enabled&&!secret&&!confirmDisable&&<Button disabled={busy} onClick={()=>void change('start')}>Reset authenticator</Button>}
     {!locked&&confirmDisable&&<div><p>Stop requiring an authenticator code at sign-in?</p>
-      <button disabled={busy} onClick={()=>void change('disable')}>Disable 2FA</button>
-      <button disabled={busy} onClick={()=>setConfirmDisable(false)}>Cancel</button></div>}
+      <Button disabled={busy} onClick={()=>void change('disable')}>Disable 2FA</Button>
+      <Button disabled={busy} onClick={()=>setConfirmDisable(false)}>Cancel</Button></div>}
     {!locked&&secret&&<form onSubmit={event=>{
       event.preventDefault()
       void change('verify',String(new FormData(event.currentTarget).get('code')))
     }}>
       <p>Scan this code in your authenticator, then enter the six-digit code.</p>
-      <QRCodeSVG size={180} marginSize={4} value={'otpauth://totp/Overnight%20Desk:'+encodeURIComponent(email)+'?secret='+encodeURIComponent(secret)+'&issuer=Overnight%20Desk'}/>
-      <label>Verification code<input required name="code" pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code"/></label>
-      <button disabled={busy}>Verify</button><button disabled={busy} type="button" onClick={()=>{setSecret('');setError('')}}>Cancel</button>
+      {renderCode('otpauth://totp/Overnight%20Desk:'+encodeURIComponent(email)+'?secret='+encodeURIComponent(secret)+'&issuer=Overnight%20Desk')}
+      <Label>Verification code<Input required name="code" pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code"/></Label>
+      <Button disabled={busy}>Verify</Button><Button disabled={busy} type="button" onClick={()=>{setSecret('');setError('')}}>Cancel</Button>
     </form>}
     {error&&<p role="alert">{error}</p>}
   </section>
