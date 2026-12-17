@@ -849,3 +849,39 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .desk-chart-settings-layer[open] { display: flex; }
 .desk-chart-settings-layer::backdrop { background: rgb(0 0 0 / 50%); }
 .desk-chart-settings-panel { max-height: calc(100dvh - 16px); background: hsl(var(--card)); }
+
+.desk-secondary > main { min-height: 0; }
+.top-actions .notification-trigger { width: 26px; height: 26px; min-height: 26px; padding: 0; }
+.top-actions .notification-trigger svg { width: 13px; height: 13px; }
+.desk-footer-inner { overflow: visible; }
+.network-health { position: relative; }
+.network-indicator { display: inline-flex; align-items: center; gap: 5px; }
+.network-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.network-indicator.degraded { color: var(--warning, #e8a444); }
+.network-indicator.disconnected { color: var(--sell); }
+.network-status-context {
+  display: none; position: absolute; bottom: 100%; right: 0; min-width: 220px;
+  width: max-content; max-width: min(340px, 85vw); white-space: normal;
+  padding: 10px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 8px 20px #0004; font-size: .75rem; gap: 8px;
+}
+.network-health:hover .network-status-context, .network-health:focus-within .network-status-context { display: flex; }
+.network-status-context svg { flex: none; }
+.network-status-context ul { margin: 0; padding-left: 14px; }
+.portfolio-popover { z-index: 110; width: min(370px, calc(100vw - 24px)); padding: 0 10px 10px; box-shadow: 0 8px 24px #0005; }
+.portfolio-popover .panel-head { padding: 7px 0; }
+.portfolio-balances { width: 100%; font-size: .75rem; }
+.portfolio-balances th, .portfolio-balances td { padding: 6px; }
+.portfolio-balances td:not(:first-child), .portfolio-balances thead th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.desk-network-name { display: inline-flex; align-items: center; gap: 6px; }
+.panel.wallet-float { width: min(340px, calc(100% - 24px)); overflow: auto; }
+.wallet-float .tool-body { padding: 8px; }
+.wallet-float .wallet-panel { padding: 0; min-height: 0; border: 0; }
+.wallet-float .withdrawal-field-row:empty { display: none; }
+.wallet-float .withdrawal-fields-grid { grid-template-columns: 1fr; }
+.withdrawal-networks button { min-height: 27px; }
+.withdrawal-network-menu { z-index: 120; }
+.withdrawal-equivalent { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: .72rem; color: var(--muted); }
+.withdrawal-equivalent strong { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.withdrawal-gas { font-size: .65rem; }
+@media (max-width: 650px) { .footer-health .updates { display: none; } }
