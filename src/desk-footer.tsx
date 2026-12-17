@@ -1,95 +1,50 @@
-import { useEffect, useState, type ReactNode, type RefObject } from 'react'
-import { createPublicClient, erc20Abi, formatEther, formatUnits, http, isAddress, type Address } from 'viem'
-import { fetchRobinhoodPositionToken, fetchRobinhoodTokenPrice } from './markets'
+import { useId, useState, type ReactNode, type RefObject } from 'react'
+import * as Popover from '@radix-ui/react-popover'
+import { CircleHelp, Wallet } from 'lucide-react'
+import { chains } from './markets'
+import { CoinIcon } from './terminal-controls'
+import { useDeskBalances, type WalletAddresses } from './desk-balances'
 import { Button } from './ui'
-import type { Position } from './workspace'
 
-const wrappedEther = '0x0bd7d308f8e1639fab988df18a8011f41eacad73'
-const usd = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' })
-const portfolioLabel = 'Robinhood desk portfolio'
-
-async function valuePortfolio(address: Address, positionPool: string | null | undefined, signal: AbortSignal) {
-  const client = createPublicClient({
-    transport: http('https://rpc.mainnet.chain.robinhood.com', { fetchOptions: { signal }, retryCount: 0 }),
-  })
-  const balanceOf = (token: Address) => client.readContract({
-    address: token, abi: erc20Abi, functionName: 'balanceOf', args: [address],
-  })
-  const positionToken = positionPool ? fetchRobinhoodPositionToken(positionPool, signal).catch(() => null) : null
-  const [eth, weth] = await Promise.all([client.getBalance({ address }), balanceOf(wrappedEther)])
-  const ethEquivalent = eth + weth
-  const etherPrice = ethEquivalent > 0n ? await fetchRobinhoodTokenPrice(wrappedEther, signal) : null
-  if (ethEquivalent > 0n && etherPrice === null) throw new Error('Ether pricing unavailable')
-  const cash = Number(formatEther(ethEquivalent)) * (etherPrice ?? 0)
-  if (!Number.isFinite(cash)) throw new Error('Wallet value out of range')
-  if (positionPool === null) return { total: cash, partial: false }
-
-  try {
-    const token = await positionToken
-    if (!token || token.address.toLowerCase() === wrappedEther) return { total: cash, partial: true }
-    const [balance, decimals] = await Promise.all([
-      balanceOf(token.address),
-      client.readContract({ address: token.address, abi: erc20Abi, functionName: 'decimals' }),
-    ])
-    const total = cash + Number(formatUnits(balance, decimals)) * token.price
-    return Number.isFinite(total) ? { total, partial: false } : { total: cash, partial: true }
-  } catch {
-    return { total: cash, partial: true }
-  }
-}
-
-function usePortfolio(wallet: string | undefined, position: Position | null) {
-  const address = wallet && isAddress(wallet, { strict: false }) ? wallet.toLowerCase() as Address : undefined
-  const positionPool = position ? position.pool : null
-  const [quote, setQuote] = useState<{
-    address: Address; positionPool: string | null | undefined; value: Awaited<ReturnType<typeof valuePortfolio>> | null
-  }>()
-
-  useEffect(() => {
-    if (!address) return
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function refresh(account: Address) {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
-      const value = await valuePortfolio(account, positionPool, signal).catch(() => null)
-      if (controller.signal.aborted) return
-      setQuote({ address: account, positionPool, value })
-      timer = setTimeout(() => void refresh(account), 60_000)
-    }
-    void refresh(address)
-    return () => { controller.abort(); clearTimeout(timer) }
-  }, [address, positionPool])
-
-  return quote && quote.address === address && quote.positionPool === positionPool ? quote.value : undefined
-}
-
-export function DeskFooter({ marketOnly, wallet, position, walletOpen, walletButton, openWallet, status, telemetry, appearance }: {
-  marketOnly?: boolean; wallet?: string; position: Position | null; walletOpen: boolean
-  status: string; telemetry: ReactNode; appearance: ReactNode
-  walletButton: RefObject<HTMLButtonElement>; openWallet: () => void
+export function DeskFooter({ walletAddresses, onWallet, walletOpen, walletButton, status, tone, details, telemetry, appearance }: {
+  walletAddresses?: WalletAddresses; onWallet?: () => void; walletOpen?: boolean; walletButton?: RefObject<HTMLButtonElement>
+  status?: string; tone?: 'good' | 'degraded' | 'disconnected'; details?: string[]
+  telemetry?: ReactNode; appearance: ReactNode
 }) {
-  const quote = usePortfolio(wallet, position)
-  const value = quote ? (quote.partial ? '≈' : '') + usd.format(quote.total) : '—'
-  const description = quote?.partial ? 'ETH and WETH only · position value unavailable'
-    : quote ? 'ETH, WETH and tracked open position' : 'Value unavailable'
+  const [portfolioOpen, setPortfolioOpen] = useState(false)
+  const balances = useDeskBalances(walletAddresses ?? {}, portfolioOpen)
+  const tooltip = useId()
 
   return <footer className="desk-footer">
     <div className="shell desk-footer-inner">
-      {!marketOnly && <><div className="pill portfolio-pill" title={portfolioLabel + ' · ' + description}>
-        <span>Portfolio</span><output aria-label={portfolioLabel + ' · ' + description}>{value}</output>
-      </div>
-      <Button ref={walletButton} type="button" className="wallet-launch" aria-expanded={walletOpen}
-        aria-controls="wallet" onClick={openWallet}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a2 2 0 0 1 2 2v2m0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6m19 6h-5a2 2 0 1 0 0 4h5v-4Z"/>
-        </svg>
-        Wallets
-      </Button></>}
+      {walletAddresses && <Popover.Root open={portfolioOpen} onOpenChange={setPortfolioOpen}>
+        <Popover.Trigger asChild><Button type="button" className="wallet-launch">Portfolio</Button></Popover.Trigger>
+        <Popover.Portal><Popover.Content className="portfolio-popover panel" side="top" align="start" sideOffset={8} aria-label="Portfolio balances">
+          <div className="panel-head"><h2>Portfolio</h2><Popover.Close className="wallet-minimize" aria-label="Close portfolio">−</Popover.Close></div>
+          <table className="portfolio-balances">
+            <thead><tr><th>Network</th><th>ETH</th><th>USDT</th></tr></thead>
+            <tbody>{chains.map(chain => <tr key={chain.id}>
+              <th scope="row"><span className="desk-network-name"><CoinIcon image={chain.image} symbol={chain.ticker} name={chain.label} size="sm"/>{chain.label}</span></th>
+              <td>{balances?.[chain.id]?.eth ?? '—'}</td><td>{balances?.[chain.id]?.usdt ?? '—'}</td>
+            </tr>)}</tbody>
+          </table>
+          <p className="tool-note">A dash means the asset balance is unavailable.</p>
+        </Popover.Content></Popover.Portal>
+      </Popover.Root>}
+      {onWallet ? <Button ref={walletButton} type="button" className="wallet-launch" aria-expanded={walletOpen} aria-controls="wallet" onClick={onWallet}>
+        <Wallet size={14} aria-hidden="true"/> Wallets
+      </Button> : <a className="wallet-launch" href="?page=wallets"><Wallet size={14} aria-hidden="true"/> Wallets</a>}
       {appearance}
       <div className="footer-health">
         {telemetry}
-        <span className={'pill ' + (status === 'running' ? 'good' : '')} role="status">{status}</span>
+        {status && <div className="network-health">
+          <button type="button" className={`pill network-indicator ${tone ?? ''}`} aria-describedby={details?.length ? tooltip : undefined}>
+            <span className="network-dot" aria-hidden="true"/>{status}
+          </button>
+          {Boolean(details?.length) && <div id={tooltip} role="tooltip" className="network-status-context">
+            <CircleHelp aria-hidden="true" size={14}/><ul>{details?.map(detail => <li key={detail}>{detail}</li>)}</ul>
+          </div>}
+        </div>}
       </div>
     </div>
   </footer>

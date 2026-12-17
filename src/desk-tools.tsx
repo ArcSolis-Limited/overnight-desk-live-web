@@ -5,6 +5,7 @@ import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
 import { compactUSD, price, time, type Pool, type Trade, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
 import { WalletPanel } from './wallet-panel'
+import type { WalletAddresses } from './desk-balances'
 import type { Withdrawal, WithdrawalDraft } from './withdrawal'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
@@ -90,14 +91,14 @@ export function WorkerCard({ worker, busy, error, onToggle, available, chainLabe
 
 const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[a-f\d]{40}$/i.test(v)
 
-export function WalletFloat({ theme, registerLock, open, minimize, saveWithdrawal, readWithdrawal, notify, maxWithdrawal }: {
+export function WalletFloat({ theme, registerLock, open, minimize, saveWithdrawal, readWithdrawal, notify, maxWithdrawal, addresses }: {
   theme: 'light' | 'dark'; registerLock: (lock?: () => Promise<void>) => void
   open: boolean; minimize: () => void
   saveWithdrawal: (draft: WithdrawalDraft) => Promise<Withdrawal>
   readWithdrawal: (id: string) => Promise<Withdrawal | null>
-  notify?: (text: string) => void; maxWithdrawal?: string
+  notify?: (text: string) => void; maxWithdrawal?: string; addresses: WalletAddresses
 }) {
-  return <ResizableCard resizeId="wallets" resizeFrom="top" className="panel desk-tool wallet-float"
+  return <section className="panel desk-tool wallet-float"
     id="wallet" hidden={!open} aria-labelledby="wallet-heading">
     <div className="panel-head wallet-heading">
       <div className="panel-title">
@@ -111,9 +112,9 @@ export function WalletFloat({ theme, registerLock, open, minimize, saveWithdrawa
       <Button type="button" className="wallet-minimize" onClick={minimize} aria-label="Minimize wallet" title="Minimize wallet">−</Button>
     </div>
     <div className="tool-body">
-      <WalletPanel saveWithdrawal={saveWithdrawal} readWithdrawal={readWithdrawal} notify={notify} maxWithdrawal={maxWithdrawal} />
+      <WalletPanel saveWithdrawal={saveWithdrawal} readWithdrawal={readWithdrawal} notify={notify} maxWithdrawal={maxWithdrawal} addresses={addresses} visible={open} />
     </div>
-  </ResizableCard>
+  </section>
 }
 
 function aggregate(candles: Candle[], interval: number): Candle[] {

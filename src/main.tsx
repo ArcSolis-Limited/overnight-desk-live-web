@@ -1,4 +1,4 @@
-import { initializeDeskSigners, UserDesk } from './user-desk'
+import { initializeDeskSigners, loadManagedAddresses, UserDesk } from './user-desk'
 import { Wallets } from './wallets'
 import { NotificationMenu, Notifications, clearNotificationHistory, useNotifications } from './notifications'
 import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
@@ -19,6 +19,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 import { ChainMenubar } from './terminal-controls'
 import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
 import { DeskFooter } from './desk-footer'
+import { withdrawalWallets, type WalletAddresses } from './desk-balances'
 import {
   withdrawalMutation,
   withdrawalReadQuery,
@@ -42,6 +43,7 @@ type Snapshot = {
   limits?: Limits
   chartData?: ChartData
   position: Position | null
+  positions?: Position[]
   pending?: Pending | null
   tradeData?: TradeData
   telegram: { queued: number }
@@ -82,6 +84,7 @@ const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainK
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 const themeKey = 'overnight-theme'
 const walletPanelKey = 'overnight-live-wallet-panel'
+const authorityWallets = withdrawalWallets()
 
 function initialTheme(): ThemePreference {
   const saved = readPreference(themeKey)
@@ -103,7 +106,39 @@ function useTheme() {
 }
 
 function Brand() {
-  return <a className="brand" href="#" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
+  return <a className="brand" href="/" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
+}
+
+function DeskHeader({ authenticated, onAuth, network, watchControl, theme }: {
+  authenticated: boolean; onAuth: () => void; network?: React.ReactNode; watchControl?: React.ReactNode
+  theme: ReturnType<typeof useTheme>
+}) {
+  return <header className="top"><div className="shell top-inner"><Brand/>{network}
+    <div className="top-actions">
+      {authenticated && import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
+      {authenticated && <a href="?page=wallets">Wallets</a>}
+      <NotificationMenu watchControl={watchControl}/>
+      <ThemeSwitcher value={theme.preference} onChange={theme.choose}/>
+      <AccountMenu authenticated={authenticated} onAuth={onAuth}/>
+    </div>
+  </div></header>
+}
+
+function DeskPage({ signOut, children }: { signOut: () => void; children: React.ReactNode }) {
+  const theme = useTheme()
+  const [wallets, setWallets] = useState<WalletAddresses>({})
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadManagedAddresses(controller.signal).then(value => {
+      if (!controller.signal.aborted) setWallets(value)
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [])
+  return <div className="desk-layout">
+    <DeskHeader authenticated onAuth={signOut} theme={theme}/>
+    <div className="desk-scroll desk-secondary">{children}</div>
+    <DeskFooter walletAddresses={wallets} appearance={<DeskAppearance key={theme.theme} theme={theme.theme}/>}/>
+  </div>
 }
 
 function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: () => void }) {
@@ -177,7 +212,8 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
     }
   }, [authenticated, chain.id, poolAddress])
   const detailsKey = chain.id + ':' + poolAddress
-  const activity = isRobinhood ? data?.activity ?? [] : []
+  const activity = data?.activity ?? []
+  const [walletAddresses, setWalletAddresses] = useState<WalletAddresses>({})
   const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
   const workerCandles = poolAddress ? marketSnapshot?.chartData?.[poolAddress] : undefined
   const cachedCandles = workerCandles?.candles.length && Date.now() - Date.parse(workerCandles.checkedAt) < 180_000
@@ -372,6 +408,32 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
     }
   }, [visiblePools, watched, liquidityFloor, chain, marketSnapshot, publicPools, alert])
 
+  useEffect(() => {
+    if (!authenticated) return
+    let disposed = false
+    async function readWallets() {
+      const states = await Promise.allSettled(chains.map(async network => {
+        const key = network.id === 'eth' ? 'ethereum' : network.id
+        const result = await graphqlRequest<{ getStatus: string | null }>({
+          query: 'query WalletAddress($key: String!) { getStatus(key: $key) }', variables: { key },
+        })
+        const output = result.data?.getStatus ? JSON.parse(result.data.getStatus) as Snapshot : null
+        return [network.id, output?.wallet] as const
+      }))
+      if (!disposed) setWalletAddresses(previous => {
+        const next = { ...previous }
+        for (const state of states) if (state.status === 'fulfilled') {
+          const [network, address] = state.value
+          next[network] = address
+        }
+        return next
+      })
+    }
+    void readWallets()
+    const timer = setInterval(readWallets, 120_000)
+    return () => { disposed = true; clearInterval(timer) }
+  }, [authenticated])
+
   const delayed = !!data && Date.now() - Date.parse(data.updatedAt) > 120_000
   const status = isRobinhood
     ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
@@ -381,31 +443,34 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
     ? data.position : null
   const pending = data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
 
+  const poolFeedFailed = publicPools?.chain === chain.id && publicPools.failed
+  const serviceDetails = [
+    error, data?.issue,
+    delayed ? 'The latest worker snapshot is stale.' : null,
+    data?.stage === 'degraded' ? 'The worker reported degraded service.' : null,
+    data?.stage === 'disconnected' ? 'The worker reported that it is disconnected.' : null,
+    poolFeedFailed ? chain.label + ' pool feed unavailable.' + (visiblePools.length ? ' Showing the last available pools.' : '') : null,
+    !cachedCandles && currentDetails?.candlesFailed ? 'Chart data is delayed.' : null,
+  ].filter((message): message is string => Boolean(message))
+  const disconnected = data?.stage === 'disconnected' || (Boolean(error) && !data) || (poolFeedFailed && !visiblePools.length && !data)
+  const tone = disconnected ? 'disconnected' : serviceDetails.length ? 'degraded' : status === 'running' ? 'good' : undefined
+  const activeWallets = { ...walletAddresses, ...(data?.wallet ? { [chain.id]: data.wallet } : {}), ...authorityWallets }
+
   return <div className="desk-layout">
-    <header className="top"><div className="shell top-inner"><Brand/>
-      <ChainMenubar chain={chain} onChange={next => {
+    <DeskHeader authenticated={authenticated} onAuth={onAuth} theme={{ preference, theme, choose }}
+      network={<ChainMenubar chain={chain} onChange={next => {
         if (next.id === chain.id) return
         setSelectedPool('')
         setChain(next)
         writePreference('overnight-live-chain', next.id)
-      }}/>
-      <div className="top-actions">
-      {authenticated && import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
-      {authenticated && <a href="?page=wallets">Wallets</a>}
-      <NotificationMenu watchControl={pool && <button type="button" onClick={() => {
+      }}/>}
+      watchControl={pool && <button type="button" onClick={() => {
         const next = watched.includes(detailsKey) ? watched.filter(key => key !== detailsKey) : [...watched, detailsKey]
         previousLiquidity.current.delete(detailsKey)
         setWatched(next)
         writePreference('overnight-watched-pools', JSON.stringify(next))
       }}>{watched.includes(detailsKey) ? 'Unwatch' : 'Watch'} {pool.name}</button>}/>
-      <ThemeSwitcher value={preference} onChange={choose}/>
-      <AccountMenu authenticated={authenticated} onAuth={onAuth}/>
-    </div></div></header>
     <main className="desk-scroll desk-workspace"><div className="desk-workspace-inner">
-      {error && <p className="notice" role="status">{error}</p>}
-      {data?.issue && <p className="notice" role="status">{data.issue}</p>}
-      {publicPools?.chain === chain.id && publicPools.failed &&
-        <p className="notice" role="status">{chain.label} pool feed unavailable.{visiblePools.length > 0 && ' Showing the last available pools.'}</p>}
       <DeskPanes columnGroup={columnGroup} rowGroup={rowGroup} chart={<PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
             selected={pool?.pool ?? selectedPool} choose={setSelectedPool}
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
@@ -413,7 +478,7 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
             stale={Boolean(!cachedCandles && currentDetails?.candlesFailed)}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel marketOnly={!authenticated} pool={pool} pools={visiblePools} market={marketTrades}
-            position={position} pending={pending} activity={activity}
+            positions={data?.mode === 'live' ? data.positions ?? (data.position ? [data.position] : []) : []} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={authenticated && <>
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
@@ -423,14 +488,14 @@ function Dashboard({ authenticated, onAuth }: { authenticated: boolean; onAuth: 
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/></div>
         </>}/>
     </div></main>
-    <DeskFooter marketOnly={!authenticated} wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
-      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={authenticated ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+    <DeskFooter walletAddresses={authenticated ? activeWallets : undefined} tone={tone} details={serviceDetails}
+      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={disconnected ? 'Disconnected' : tone === 'degraded' ? 'Degraded' : authenticated ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
-      walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
+      walletOpen={walletOpen} walletButton={walletButton} onWallet={authenticated ? () => showWallet(!walletOpen) : undefined}/>
     {authenticated && <WalletFloat theme={theme} registerLock={registerWalletLock}
       open={walletOpen} minimize={() => showWallet(false)}
       saveWithdrawal={saveWithdrawalDraft} readWithdrawal={readWithdrawal}
-      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={text => alert('wallet', text, { kind: 'success' })}/>}
+      maxWithdrawal={isRobinhood ? data?.limits?.maxWithdrawalEth : undefined} addresses={authorityWallets} notify={text => alert('wallet', text, { kind: 'success' })}/>}
   </div>
 }
 
@@ -459,15 +524,15 @@ function SignedInDesk({ signOut }: { signOut: () => void }) {
   if (operator === undefined) return <main className="shell offline">
     <p role="status">{error || 'Opening your desk…'}</p>{error && <button onClick={signOut}>Sign out</button>}
   </main>
-  if (page === 'wallets') return <Wallets signOut={signOut} operator={operator}/>
-  if (!operator || page === 'desk') return <UserDesk signOut={signOut} operator={operator}/>
+  if (page === 'wallets') return <DeskPage signOut={signOut}><Wallets/></DeskPage>
+  if (!operator || page === 'desk') return <DeskPage signOut={signOut}><UserDesk/></DeskPage>
   return <Dashboard authenticated onAuth={signOut}/>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
   {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
     const endSession = () => { clearNotificationHistory(); signOut() }
-    if (['security','profile','account','billing','api','settings'].includes(new URLSearchParams(location.search).get('page') || '')) return <AccountPage logout={endSession}/>
+    if (['security','profile','account','billing','api','settings'].includes(new URLSearchParams(location.search).get('page') || '')) return <Notifications><DeskPage signOut={endSession}><AccountPage logout={endSession}/></DeskPage></Notifications>
     return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
   }}</OperatorLogin> :
     <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}

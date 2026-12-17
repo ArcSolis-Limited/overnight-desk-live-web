@@ -1,5 +1,4 @@
-import { AccountMenu } from './account'
-import { NotificationMenu, useNotifications } from './notifications'
+import { useNotifications } from './notifications'
 import { chains } from './markets'
 import { useEffect, useRef, useState } from 'react'
 import { BaseError, createWalletClient, custom, formatEther, isAddress, parseEther, publicActions, TransactionReceiptNotFoundError, UserRejectedRequestError, type Address, type Hash } from 'viem'
@@ -19,7 +18,7 @@ function wallet() {
   return createWalletClient({ transport: custom(provider, { retryCount: 0 }) }).extend(publicActions)
 }
 
-export function Wallets({ signOut, operator }: { signOut: () => void; operator: boolean }) {
+export function Wallets() {
   const { notify } = useNotifications()
   const lifetime = useRef<AbortController>()
   useEffect(() => {
@@ -131,9 +130,6 @@ export function Wallets({ signOut, operator }: { signOut: () => void; operator: 
   }
 
   return <main className="shell wallet-page">
-    <header className="wallet-nav">
-      <a href={operator ? "/" : "?page=desk"}>← {operator ? "Trading desk" : "My desk"}</a><NotificationMenu/><AccountMenu authenticated onAuth={signOut}/>
-    </header>
     <div className="wallet-title"><h1>Wallets</h1><button type="button" onClick={() => setTab(tab === 'history' ? 'transfer' : 'history')}>{tab === 'history' ? 'Transfer' : 'History'}</button></div>
     <div className="wallet-grid">
       <section className="wallet-panel" aria-label="Wallet accounts">

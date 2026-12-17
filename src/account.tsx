@@ -24,7 +24,6 @@ import {
 } from './components/ui/alert-dialog'
 import { createContext, useContext } from 'react'
 import {
-  ArrowLeft,
   UserRound,
   Settings,
   CreditCard,
@@ -601,13 +600,6 @@ export function AccountPage({ logout }: { logout: () => void }) {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        <header>
-          <a href="/">
-            <ArrowLeft />
-            Overnight Desk
-          </a>
-          <AccountMenu authenticated onAuth={logout} saved={saved} />
-        </header>
         <Tabs
           orientation="vertical"
           value={current}
