@@ -1,8 +1,8 @@
 import { createSigner } from './kms-signer.mjs'
 import { randomUUID } from 'node:crypto'
-import { createPublicClient, formatEther, getAddress, http, isAddress, isHash, parseEther, verifyMessage } from 'viem'
+import { createPublicClient, formatEther, getAddress, http, isAddress, isHash, parseEther } from 'viem'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 import { CognitoIdentityProviderClient, AdminDeleteUserCommand, AdminGetUserCommand, AdminListGroupsForUserCommand, ListUsersCommand } from '@aws-sdk/client-cognito-identity-provider'
 import { KMSClient, CreateKeyCommand, GetPublicKeyCommand } from '@aws-sdk/client-kms'
 import { createPublicKey } from 'node:crypto'
@@ -70,22 +70,6 @@ const store = {
     }))
     return { records: result.Items ?? [], cursor: result.LastEvaluatedKey?.recordId }
   },
-  async linkWallet(owner, recordId, wallet) {
-    const claimKey = { owner: 'address#' + wallet.address.toLowerCase(), recordId: 'wallet-owner' }
-    try {
-      await db.send(new TransactWriteCommand({ TransactItems: [
-        { Update: { TableName: tableName, Key: claimKey, UpdateExpression: 'SET #user = :user',
-          ConditionExpression: 'attribute_not_exists(#user) OR #user = :user',
-          ExpressionAttributeNames: { '#user': 'accountOwner' }, ExpressionAttributeValues: { ':user': owner } } },
-        { Put: { TableName: tableName, Item: { ...wallet, owner, recordId } } },
-      ] }))
-    } catch (error) {
-      if (error.name === 'TransactionCanceledException' && error.CancellationReasons?.[0]?.Code === 'ConditionalCheckFailed') {
-        throw new RequestError(409, 'This wallet is already linked to another account.')
-      }
-      throw error
-    }
-  },
   async reserveTransfer(owner, recordId, lockId, chainId) {
     try {
       await db.send(new TransactWriteCommand({ TransactItems: [
@@ -109,13 +93,6 @@ const store = {
       ExpressionAttributeValues: { ':operationId': operationId },
     }))
   },
-  async consumeChallenge(owner, recordId, expiresAfter) {
-    await db.send(new UpdateCommand({
-      TableName: tableName, Key: { owner, recordId },
-      UpdateExpression: 'SET used = :used', ConditionExpression: 'attribute_not_exists(used) AND expiresAt > :now',
-      ExpressionAttributeValues: { ':used': true, ':now': expiresAfter },
-    }))
-  },
 }
 const newRecord = { ConditionExpression: 'attribute_not_exists(recordId)' }
 
@@ -127,7 +104,9 @@ function sectionOf(event) {
   return { section, cursor }
 }
 function publicRecords(page) {
-  return { ...page, records: page.records.map(({ owner, keyId, ...item }) => item) }
+  return { ...page, records: page.records
+    .filter(item => item.kind !== 'connected-owner')
+    .map(({ owner, keyId, ...item }) => item) }
 }
 function chainOf(value) {
   requireValue(chains.has(value), 'Unsupported network.')
@@ -140,10 +119,6 @@ function addressOf(value) {
 function integer(value, min, max) {
   return Number.isSafeInteger(value) && value >= min && value <= max
 }
-function walletId(chainId, address) {
-  return 'wallets#' + chainId + '#' + address.toLowerCase()
-}
-
 export async function chainClient(chainId) {
   const url = process.env['RPC_' + chainId]
   if (!url) throw new RequestError(503, 'Transaction verification is unavailable on this network.')
@@ -155,35 +130,6 @@ export async function chainClient(chainId) {
 const services = {
   async deleteAccount(username) {
     await cognito.send(new AdminDeleteUserCommand({ UserPoolId: process.env.POOL_ID, Username: username }))
-  },
-  async portfolio(wallets) {
-    const clients = new Map()
-    for (const wallet of wallets) {
-      if (!clients.has(wallet.chainId)) clients.set(wallet.chainId, chainClient(wallet.chainId))
-    }
-    const ids = [...new Set(wallets.map(wallet => wallet.chainId === 99901 ? 'hyperliquid' : 'ethereum'))]
-    const priceUrl = new URL('https://api.coingecko.com/api/v3/simple/price')
-    priceUrl.search = new URLSearchParams({ ids: ids.join(','), vs_currencies: 'usd', include_last_updated_at: 'true' })
-    const response = await fetch(priceUrl, { signal: AbortSignal.timeout(4000) })
-    if (!response.ok) throw new RequestError(503, 'Native asset prices are temporarily unavailable.')
-    const quotes = await response.json()
-    const prices = new Map(ids.map(id => {
-      const price = Number(quotes[id]?.usd)
-      const age = Date.now() / 1000 - Number(quotes[id]?.last_updated_at)
-      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(age) || age > 600) {
-        throw new RequestError(503, 'A current native asset price is unavailable.')
-      }
-      return [id === 'ethereum' ? 'ETH' : 'HYPE', price]
-    }))
-    const balances = await Promise.all(wallets.map(async wallet => {
-      const client = await clients.get(wallet.chainId)
-      const balance = await client.getBalance({ address: wallet.address })
-      const symbol = wallet.chainId === 99901 ? 'HYPE' : 'ETH'
-      return { chainId: wallet.chainId, balance: formatEther(balance), symbol, priceUsd: prices.get(symbol) }
-    }))
-    const total = balances.reduce((sum, asset) => sum + Number(asset.balance) * asset.priceUsd, 0)
-    if (!Number.isFinite(total) || total > Number.MAX_SAFE_INTEGER / 100) throw new RequestError(503, 'Portfolio valuation is unavailable.')
-    return Math.round(total * 100) / 100
   },
   async account(username) {
     return cognito.send(new AdminGetUserCommand({ UserPoolId: process.env.POOL_ID, Username: username }))
@@ -371,19 +317,7 @@ export function buildHandlers(data = store, adapters = services) {
       await adapters.deleteAccount(actor.username)
       return { state: 'deleted' }
     }
-    if (input.action === 'capture-portfolio') {
-      const day = now().slice(0, 10)
-      const recordId = 'portfolio#' + day
-      if (await data.get(owner, recordId)) return { state: 'recorded' }
-      const { records, cursor } = await data.list(owner, 'wallets')
-      if (cursor) throw new RequestError(409, 'Portfolio valuation currently supports up to 25 wallet records.')
-      const wallets = records.filter(item => ['connected-owner', 'managed-wallet'].includes(item.kind) && item.address && process.env['RPC_' + item.chainId])
-      if (!wallets.length) return { state: 'no-wallets' }
-      const totalUsd = await adapters.portfolio(wallets)
-      try { await data.write(owner, recordId, { totalUsd, recordedAt: now() }, newRecord) }
-      catch (error) { if (error.name !== 'ConditionalCheckFailedException') throw error }
-      return { state: 'recorded' }
-    }
+    requireValue(['save-risk', 'save-draft', 'record-transaction'].includes(input.action), 'Unknown action.')
     const chainId = chainOf(input.chainId)
 
     if (input.action === 'save-risk') {
@@ -394,31 +328,8 @@ export function buildHandlers(data = store, adapters = services) {
       return settings
     }
     const address = addressOf(input.address)
-    const id = walletId(chainId, address)
-    if (input.action === 'wallet-challenge') {
-      const nonce = randomUUID()
-      const expiresAt = Math.floor(Date.now() / 1000) + 300
-      const message = `Overnight Desk wallet verification\nAddress: ${address}\nNetwork: ${chainId}\nAccount: ${owner}\nNonce: ${nonce}\nExpires: ${new Date(expiresAt * 1000).toISOString()}\nThis signature grants no spending permission.`
-      await data.write(owner, 'challenge#' + nonce, { address, chainId, expiresAt, message }, newRecord)
-      return { nonce, message }
-    }
-    if (input.action === 'verify-wallet') {
-      requireValue(typeof input.nonce === 'string' && ownerPattern.test(input.nonce) && typeof input.signature === 'string' && /^0x[\da-f]{130}$/i.test(input.signature), 'Invalid wallet proof.')
-      const challengeId = 'challenge#' + input.nonce
-      const challenge = await data.get(owner, challengeId)
-      const timestamp = Math.floor(Date.now() / 1000)
-      requireValue(challenge && !challenge.used && challenge.expiresAt > timestamp && challenge.address === address && challenge.chainId === chainId, 'Wallet proof has expired or is invalid.')
-      let valid = false
-      try { valid = await verifyMessage({ address, message: challenge.message, signature: input.signature }) }
-      catch {}
-      requireValue(valid, 'Wallet proof does not match the address.')
-      await data.consumeChallenge(owner, challengeId, timestamp)
-      await data.linkWallet(owner, id, { address, chainId, verifiedAt: now(), state: 'verified', kind: 'connected-owner' })
-      return { address, chainId }
-    }
-    const linked = await data.get(owner, id)
-    const managed = linked ? undefined : await data.get(owner, 'wallets#managed#' + chainId)
-    if (!linked && (managed?.address !== address || managed.state !== 'ready')) {
+    const managed = await data.get(owner, 'wallets#managed#' + chainId)
+    if (!managed || managed.address !== address || managed.state !== 'ready') {
       throw new RequestError(403, 'This wallet is not available in your desk.')
     }
 
@@ -431,15 +342,12 @@ export function buildHandlers(data = store, adapters = services) {
       }, newRecord)
       return { state: 'draft' }
     }
-    if (input.action === 'record-transaction') {
-      requireValue(typeof input.hash === 'string' && isHash(input.hash), 'Invalid transaction hash.')
-      const hash = input.hash.toLowerCase()
-      const tx = await adapters.confirmTransaction(chainId, hash)
-      if (getAddress(tx.from) !== address) throw new RequestError(403, 'This transaction was sent by a different wallet.')
-      await data.write(owner, 'transactions#' + chainId + '#' + hash, { ...tx, chainId, address, hash, recordedAt: now() })
-      return { state: tx.state }
-    }
-    throw new RequestError(400, 'Unknown action.')
+    requireValue(typeof input.hash === 'string' && isHash(input.hash), 'Invalid transaction hash.')
+    const hash = input.hash.toLowerCase()
+    const tx = await adapters.confirmTransaction(chainId, hash)
+    if (getAddress(tx.from) !== address) throw new RequestError(403, 'This transaction was sent by a different wallet.')
+    await data.write(owner, 'transactions#' + chainId + '#' + hash, { ...tx, chainId, address, hash, recordedAt: now() })
+    return { state: tx.state }
   })
 
   const admin = request(async (event, actor) => {

@@ -11,7 +11,7 @@
   font: inherit; min-height: 28px; color: inherit; background: var(--surface);
   border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
 }
-.user-desk .wallet-panel { min-height: 0; padding: 10px; border-radius: 8px; }
+.user-desk .wallet-panel { min-height: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .user-desk .wallet-panel h2 { margin: 0 0 8px; font-size: .875rem; }
 .user-desk .user-desk-form label { display: grid; gap: 4px; min-width: 0; margin: 0; }
 .user-desk-table { overflow: auto; margin-block: 8px; }
