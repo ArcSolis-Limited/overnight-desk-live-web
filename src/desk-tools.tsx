@@ -7,7 +7,8 @@ import { compactUSD, price, time, type Pool, type Trade, formatPoolAge, deriveFe
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string; maxWithdrawalEth?: string }
-export type Candle = [number, number, number, number, number, number]
+import type { Candle } from './market-data'
+export type { Candle } from './market-data'
 export type ChartData = Record<string, { candles: Candle[]; checkedAt: string }>
 type Plot = { render: (options: object) => void; dispose: () => void }
 declare global {
@@ -157,9 +158,10 @@ function PoolInfoPanel({ pool }: { pool: Pool }) {
   </div>
 }
 
-export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh, stale, trades }: {
+export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh, stale, trades, backfill }: {
   pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
   measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; refresh: () => void; stale?: boolean; trades?: Trade[]
+  backfill?: { load: () => Promise<void>; busy?: boolean; ended?: boolean; failed?: boolean }
 }) {
   const [interval, setInterval] = useState(5)
   const host = useRef<HTMLDivElement>(null)
@@ -212,6 +214,8 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
       <div className="chart-readouts chart-metrics" aria-label="Market metrics">
         <span><small>{label}</small><strong>{headline ? (measure === 'cap' ? compactUSD : price).format(headline) : '—'}</strong></span>
         {pool && <><span><small>Liquidity</small><strong>{compactUSD.format(pool.liquidity)}</strong></span>
+          {pool.volumes?.h24 !== undefined && <span><small>24h volume</small><strong>{compactUSD.format(pool.volumes.h24)}</strong></span>}
+          {pool.fdv != null && <span><small>FDV</small><strong>{compactUSD.format(pool.fdv)}</strong></span>}
           <span><small>5m buys / sells</small><strong>{pool.buys ?? '—'} / {pool.sells ?? '—'}</strong></span></>}
       </div>
       {pool && <PoolInfoPanel pool={pool}/>}
@@ -227,6 +231,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         </div>
         <Button type="button" className="chart-trades-toggle" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
           title="Show recent market buys and sells on the chart">Trades</Button>
+        {backfill && <Button type="button" disabled={backfill.busy || backfill.ended} onClick={() => void backfill.load()}>
+          {backfill.busy ? 'Loading history…' : backfill.ended ? 'All history loaded' : backfill.failed ? 'Retry history' : 'Load earlier candles'}
+        </Button>}
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
