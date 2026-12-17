@@ -1,10 +1,6 @@
 .od-mfa {font:400 14px/1.5 Geist,sans-serif}
 .od-mfa-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0}
 .od-policy {position:relative;display:inline-flex;border-radius:99px}
-.od-policy button[role=switch] {display:flex;align-items:center;min-height:22px;height:22px;width:40px;border:0;border-radius:99px;background:var(--line);padding:3px}
-.od-policy button[role=switch][aria-checked=true] {background:var(--brand-green)}
 .od-policy button[role=switch]:disabled {pointer-events:none;filter:grayscale(1);opacity:.55}
-.od-policy [data-slot=switch-thumb] {height:16px;width:16px;border-radius:50%;background:white;transition:transform .15s}
-.od-policy [aria-checked=true] span {transform:translateX(18px)}
 .od-policy [role=tooltip] {position:absolute;z-index:5;right:0;bottom:calc(100% + 8px);width:min(240px,65vw);border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text);padding:10px;font-size:13px;visibility:hidden}
 .od-policy:hover [role=tooltip],.od-policy:focus-within [role=tooltip] {visibility:visible}
