@@ -7,7 +7,7 @@ import { compactUSD, price, time, type Pool, type Trade, formatPoolAge, deriveFe
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string; maxWithdrawalEth?: string }
-import type { Candle } from './market-data'
+import type { Candle, ChartInterval } from './market-data'
 export type { Candle } from './market-data'
 export type ChartData = Record<string, { candles: Candle[]; checkedAt: string; baseToken?: string }>
 type Plot = { render: (options: object) => void; dispose: () => void }
@@ -110,7 +110,7 @@ export function WalletFloat({ open, minimize, children }: {
 }
 
 function aggregate(candles: Candle[], interval: number): Candle[] {
-  if (interval === 5) return candles
+  if (interval === 1 || interval === 5) return candles
   const grouped = new Map<number, Candle>()
   for (const [time, open, high, low, close, volume] of candles) {
     const start = Math.floor(time / (interval * 60)) * interval * 60
@@ -158,12 +158,16 @@ function PoolInfoPanel({ pool }: { pool: Pool }) {
   </div>
 }
 
-export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh, stale, trades, backfill }: {
+export function PoolChart({ pools, selected, choose, charts, theme, measure, setMeasure, chain, refresh, stale, trades, interval, setInterval, onEarlierRange }: {
   pools: Pool[]; selected: string; choose: (pool: string) => void; charts?: ChartData; theme: 'light' | 'dark'
   measure: Measure; setMeasure: (next: Measure) => void; chain: Chain; refresh: () => void; stale?: boolean; trades?: Trade[]
-  backfill?: { load: () => Promise<void>; busy?: boolean; ended?: boolean; failed?: boolean; atLimit?: boolean }
+  interval: ChartInterval; setInterval: (interval: ChartInterval) => void; onEarlierRange?: () => Promise<void>
 }) {
-  const [interval, setInterval] = useState(5)
+  const loadEarlier = useRef(onEarlierRange)
+  loadEarlier.current = onEarlierRange
+  const onVisibleRange = (from: number) => {
+    if (from <= 12) void loadEarlier.current?.()
+  }
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<Plot | null>(null)
   const pool = pools.find(item => item.pool === selected)
@@ -186,12 +190,12 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     const plot = window.OvernightOpenCharts!.mount(host.current)
     chart.current = plot
     return () => { plot.dispose(); chart.current = null }
-  }, [ready, pool?.pool, measure])
+  }, [ready, pool?.pool, measure, interval])
   useEffect(() => {
     if (!ready) return
     const close = candles.at(-1)!.close
     chart.current?.render({
-      candles, timeframe: interval === 60 ? '1h' : interval + 'm', markers, theme, symbol: pool?.symbol || pool?.name,
+      candles, onVisibleRange, timeframe: interval === 60 ? '1h' : interval + 'm', markers, theme, symbol: pool?.symbol || pool?.name,
       measureNote, pipDigits: chartMeasure === 'cap' ? 2 : Math.max(2, Math.min(19, 4 - Math.floor(Math.log10(close))))
     })
   }, [ready, candles, interval, pool, theme, chartMeasure, measureNote, markers])
@@ -222,7 +226,7 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
       {pool && <PoolInfoPanel pool={pool}/>}
       <div className="chart-actions">
         <div className="chart-segments" role="group" aria-label="Candle interval">
-          {[5, 15, 30, 60].map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
+          {([1, 5, 15, 30, 60] as const).map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
             {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
         </div>
         <div className="chart-segments" role="group" aria-label="Market display"
@@ -232,9 +236,6 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         </div>
         <Button type="button" className="chart-trades-toggle" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
           title="Show recent market buys and sells on the chart">Trades</Button>
-        {backfill && <Button type="button" disabled={backfill.busy || backfill.ended || backfill.atLimit} onClick={() => void backfill.load()}>
-          {backfill.busy ? 'Loading history…' : backfill.ended ? 'All history loaded' : backfill.atLimit ? 'History limit reached' : backfill.failed ? 'Retry history' : 'Load earlier candles'}
-        </Button>}
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
