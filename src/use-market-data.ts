@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { marketData } from './market-feed'
-import { candleHistoryLimit, mergeCandleWindows, type FeedIssue, type MarketNetwork, type Pool, type PoolDetails } from './market-data'
+import { candleHistoryLimit, mergeCandleWindows, type CandleResolution, type FeedIssue, type MarketNetwork, type Pool, type PoolDetails } from './market-data'
 
 function useFeedPoll(refresh: (signal: AbortSignal) => Promise<void>, interval: number, key: string, revision: number) {
   const latest = useRef(refresh)
@@ -46,15 +46,15 @@ export function useMarketPair(network: MarketNetwork, pool: string | undefined, 
   return snapshot?.key === key ? snapshot : undefined
 }
 
-export function useMarketHistory(network: MarketNetwork, pool: string | undefined, base: string | undefined, revision: number) {
-  const key = pool ? [network, pool, base].join(':') : ''
+export function useMarketHistory(network: MarketNetwork, pool: string | undefined, base: string | undefined, revision: number, resolution: CandleResolution) {
+  const key = pool ? [network, pool, base, resolution].join(':') : ''
   const [snapshot, setSnapshot] = useState<{ key: string; detail: PoolDetails }>()
-  const [backfill, setBackfill] = useState<{ key: string; busy: boolean; ended?: boolean; failed?: boolean; issues: FeedIssue[] }>()
+  const [backfill, setBackfill] = useState<{ key: string; busy: boolean; ended?: boolean; retryAt?: number; issues: FeedIssue[] }>()
   const request = useRef<AbortController>()
   useEffect(() => () => request.current?.abort(), [key])
   useFeedPoll(async signal => {
     if (!pool) return
-    const detail = await marketData.history(network, pool, base, signal)
+    const detail = await marketData.history(network, pool, base, signal, resolution)
     if (signal.aborted) return
     setSnapshot(previous => {
       const last = previous?.key === key ? previous.detail : undefined
@@ -68,7 +68,7 @@ export function useMarketHistory(network: MarketNetwork, pool: string | undefine
         candlesFailed: detail.candlesFailed || Boolean(!detail.candles?.candles.length && last?.candles),
       } }
     })
-  }, 120_000, key, revision)
+  }, resolution === 1 ? 60_000 : 120_000, key, revision)
 
   const details = snapshot?.key === key ? snapshot.detail : undefined
   const older = backfill?.key === key ? backfill : undefined
@@ -77,12 +77,12 @@ export function useMarketHistory(network: MarketNetwork, pool: string | undefine
 
   async function loadEarlier() {
     const oldest = candles?.candles[0]?.[0]
-    if (!pool || !oldest || older?.busy || older?.ended || atLimit || (request.current && !request.current.signal.aborted)) return
+    if (!pool || !oldest || older?.busy || older?.ended || (older?.retryAt ?? 0) > Date.now() || atLimit || (request.current && !request.current.signal.aborted)) return
     const controller = new AbortController()
     request.current = controller
     setBackfill({ key, busy: true, issues: [] })
     try {
-      const { data, issues } = await marketData.candles(network, pool, { base, before: oldest - 1, signal: controller.signal })
+      const { data, issues } = await marketData.candles(network, pool, { base, before: oldest - 1, resolution, signal: controller.signal })
       if (controller.signal.aborted) return
       const page = data?.candles ?? []
       if (page.length) setSnapshot(previous => {
@@ -92,13 +92,19 @@ export function useMarketHistory(network: MarketNetwork, pool: string | undefine
           ...current, candles: mergeCandleWindows(page, current.candles),
         } } }
       })
-      setBackfill({ key, busy: false, ended: Boolean(data && !page.length), failed: !data, issues })
+      const retryAt = data ? undefined : Math.max(Date.now() + 30_000, ...issues.map(issue => issue.retryAt ?? 0))
+      setBackfill({ key, busy: false, ended: Boolean(data && !page.length), retryAt, issues })
     } catch {
-      if (!controller.signal.aborted) setBackfill({ key, busy: false, failed: true, issues: [] })
+      if (!controller.signal.aborted) setBackfill({ key, busy: false, retryAt: Date.now() + 30_000, issues: [] })
     } finally {
       if (request.current === controller) request.current = undefined
     }
   }
 
-  return { details, candles, older, atLimit, loadEarlier }
+  // Prime one earlier page on opening a chart. Further pages follow the visible range.
+  useEffect(() => {
+    if (candles?.candles.length && !older) void loadEarlier()
+  }, [key, candles, older])
+
+  return { details, candles, older, loadEarlier }
 }

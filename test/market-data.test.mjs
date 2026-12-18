@@ -203,6 +203,27 @@ test('worker history is reused only with matching token identity when a chart to
   assert.equal(matchingWorkerHistory(untagged), untagged)
 })
 
+test('one-minute history and backfill request native one-minute candles with separate cache entries', async () => {
+  const calls = []
+  const minute = [time - 60, 5, 9, 2, 4, 17]
+  const fiveMinutes = [time - 300, 5, 11, 1, 8, 83]
+  const olderMinute = [time - 120, 4, 6, 3, 5, 8]
+  const service = createMarketData({ now: () => now, fetcher: async input => {
+    const url = new URL(input)
+    assert.equal(url.host, 'api.geckoterminal.com')
+    calls.push(url)
+    if (url.pathname.endsWith('/trades')) return json({ data: [] })
+    const rows = url.searchParams.has('before_timestamp') ? [olderMinute]
+      : url.searchParams.get('aggregate') === '1' ? [minute] : [fiveMinutes]
+    return json({ data: { attributes: { ohlcv_list: rows } } })
+  } })
+  assert.deepEqual((await service.history('eth', pool)).candles.candles, [fiveMinutes])
+  assert.deepEqual((await service.history('eth', pool, undefined, undefined, 1)).candles.candles, [minute])
+  assert.deepEqual((await service.candles('eth', pool, { resolution: 1, before: time - 61 })).data.candles, [olderMinute])
+  assert.deepEqual(calls.filter(url => url.pathname.includes('/ohlcv')).map(url => url.searchParams.get('aggregate')), ['5', '1', '1'])
+  assert.equal(calls.filter(url => url.pathname.endsWith('/trades')).length, 1)
+})
+
 test('recent-pool discovery runs even when the wrapped-native token list succeeds and keeps Gecko-only new pairs', async () => {
   const newer = '0x' + '56'.repeat(32)
   const otherNew = '0x' + '78'.repeat(32)

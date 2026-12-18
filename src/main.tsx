@@ -17,7 +17,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 
 import { ChainMenubar } from './terminal-controls'
 import { chains, type Chain, type Measure } from './markets'
-import { isPoolAddress, matchingWorkerHistory, mergeWorkerPools, type FeedIssue } from './market-data'
+import { isPoolAddress, matchingWorkerHistory, mergeWorkerPools, type ChartInterval, type FeedIssue } from './market-data'
 import { formatFeedIssue, recordMarketIssue } from './market-feed'
 import { useMarketDiscovery, useMarketHistory, useMarketPair } from './use-market-data'
 import { DeskFooter } from './desk-footer'
@@ -276,10 +276,12 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   })
   const pool = visiblePools.find(row => row.pool === poolAddress)
   const baseToken = pool?.baseToken?.address
-  const history = useMarketHistory(chain.id, poolAddress, baseToken, version)
+  const [chartInterval, setChartInterval] = useState<ChartInterval>(5)
+  const resolution = chartInterval === 1 ? 1 : 5
+  const history = useMarketHistory(chain.id, poolAddress, baseToken, version, resolution)
   const detailsKey = chain.id + ':' + poolAddress
   const activity = data?.activity ?? []
-  const workerCandles = pool && matchingWorkerHistory(marketSnapshot?.chartData?.[pool.pool], baseToken)
+  const workerCandles = resolution === 5 && pool ? matchingWorkerHistory(marketSnapshot?.chartData?.[pool.pool], baseToken) : undefined
   const workerTrades = pool && matchingWorkerHistory(marketSnapshot?.tradeData?.[pool.pool], baseToken)
   const marketTrades = pool ? history.details?.trades ?? workerTrades : undefined
   const displayCandles = history.candles ?? workerCandles
@@ -456,7 +458,8 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
             trades={marketTrades?.trades}
             stale={history.details?.candlesFailed}
-            backfill={pool && history.candles ? { load: history.loadEarlier, ...history.older, atLimit: history.atLimit } : undefined}
+            onEarlierRange={pool && history.candles ? history.loadEarlier : undefined}
+            interval={chartInterval} setInterval={setChartInterval}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
             chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel marketOnly={!authenticated} pool={pool} pools={visiblePools} market={marketTrades}
             positions={data?.mode === 'live' ? data.positions ?? (data.position ? [data.position] : []) : []} pending={pending} activity={activity}

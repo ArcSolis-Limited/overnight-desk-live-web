@@ -21,6 +21,9 @@ export type Pool = {
   buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string; age?: number
   provider?: Provider
 }
+export type CandleResolution = 1 | 5
+export type ChartInterval = 1 | 5 | 15 | 30 | 60
+
 export function recentPools(rows: Pool[]) {
   return [...rows].sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
 }
@@ -324,12 +327,12 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
     return { data: { ...row, image }, issues }
   }
 
-  async function candles(network: MarketNetwork, pool: string, options: { base?: string; before?: number; signal?: AbortSignal } = {}): Promise<Result<Candles | undefined>> {
-    const { base, before, signal } = options
+  async function candles(network: MarketNetwork, pool: string, options: { base?: string; before?: number; signal?: AbortSignal; resolution?: CandleResolution } = {}): Promise<Result<Candles | undefined>> {
+    const { base, before, signal, resolution = 5 } = options
     const issues: FeedIssue[] = []
     if (!isPoolAddress(pool)) return { data: undefined, issues }
     const data = await attempt(network, 'GeckoTerminal', before === undefined ? 'OHLCV' : 'OHLCV backfill', signal, issues, async () => {
-      const query = new URLSearchParams({ aggregate: '5', limit: '96', currency: 'usd',
+      const query = new URLSearchParams({ aggregate: String(resolution), limit: '96', currency: 'usd',
         token: base && addressPattern.test(base) ? base.toLowerCase() : 'base' })
       if (before !== undefined) {
         if (!Number.isSafeInteger(before) || before <= 0) throw new Error('Invalid backfill timestamp')
@@ -337,18 +340,18 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
       }
       const { body, receivedAt } = await gecko<{ data?: Resource<{ ohlcv_list?: unknown }> }>(
         networks[network].gecko + '/pools/' + pool.toLowerCase() + '/ohlcv/minute?' + query,
-        { group: 'markets', ttl: before === undefined ? ttl.history : ttl.backfill, signal })
+        { group: 'markets', ttl: before === undefined ? (resolution === 1 ? 45_000 : ttl.history) : ttl.backfill, signal })
       return { candles: parseCandles(body?.data?.attributes?.ohlcv_list, Math.floor(now() / 1000), before),
         checkedAt: new Date(receivedAt).toISOString() }
     })
     return { data, issues }
   }
 
-  async function history(network: MarketNetwork, pool: string, base?: string, signal?: AbortSignal): Promise<PoolDetails> {
+  async function history(network: MarketNetwork, pool: string, base?: string, signal?: AbortSignal, resolution: CandleResolution = 5): Promise<PoolDetails> {
     if (!isPoolAddress(pool)) return { candlesFailed: false, tradesFailed: false, issues: [] }
     const issues: FeedIssue[] = []
     const [ohlcv, trades] = await Promise.all([
-      candles(network, pool, { base, signal }),
+      candles(network, pool, { base, signal, resolution }),
       attempt(network, 'GeckoTerminal', 'pool swaps', signal, issues, async () => {
         const { body, receivedAt } = await gecko<{ data: Resource<GeckoTrade>[] }>(
           networks[network].gecko + '/pools/' + pool.toLowerCase() + '/trades',
