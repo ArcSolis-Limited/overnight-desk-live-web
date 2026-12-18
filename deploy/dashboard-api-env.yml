@@ -249,7 +249,7 @@ Resources:
               takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
             util.error('Risk values out of range', 'ValidationError');
           }
-          const decimal = value => value == null || (typeof value === "string" && /^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(value) && Number(value) > 0);
+          const decimal = value => value == null || (util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', value) && util.matches('.*[1-9].*', value));
           if (!decimal(ticketCap) || !decimal(dailyLoss) || !decimal(feeCap)) util.error("Invalid execution limits", "ValidationError");
           const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused,
             ticketCap: ticketCap == null ? null : ticketCap, dailyLoss: dailyLoss == null ? null : dailyLoss, feeCap: feeCap == null ? null : feeCap };
@@ -327,7 +327,7 @@ Resources:
               takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
             util.error('Risk values out of range', 'ValidationError');
           }
-          const decimal = value => value == null || (typeof value === "string" && /^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(value) && Number(value) > 0);
+          const decimal = value => value == null || (util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', value) && util.matches('.*[1-9].*', value));
           if (!decimal(ticketCap) || !decimal(dailyLoss) || !decimal(feeCap)) util.error("Invalid execution limits", "ValidationError");
           const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused,
             ticketCap: ticketCap == null ? null : ticketCap, dailyLoss: dailyLoss == null ? null : dailyLoss, feeCap: feeCap == null ? null : feeCap };

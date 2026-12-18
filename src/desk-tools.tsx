@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { parseEther } from 'viem'
 import { Button, ResizableCard, Input, Label, Switch } from './ui'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
@@ -25,12 +26,12 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
   save: (risk: Risk) => Promise<void>; notify?: (text: string) => void;
 }) {
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   async function update(next: Risk) {
     setSaving(true)
-    setNotice('')
-    try { await save(next); setNotice('Settings saved.'); notify?.('Risk settings saved') }
-    catch { setNotice('Couldn\'t save settings. Refresh to check for changes before trying again.') }
+    setNotice(null)
+    try { await save(next); setNotice({ text: 'Settings saved.', error: false }); notify?.('Risk settings saved') }
+    catch { setNotice({ text: 'Settings could not be saved. Refresh to check for changes before trying again.', error: true }) }
     finally { setSaving(false) }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -38,24 +39,33 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
     if (!current) return
     const data = new FormData(event.currentTarget)
     const size = data.get('size')
-    if (Number(data.get('dailyLoss')) < Number(data.get('ticketCap'))) {
-      setNotice('Daily loss limit must be at least the ticket cap.')
+    const ticketCap = String(data.get('ticketCap'))
+    const dailyLoss = String(data.get('dailyLoss'))
+    const feeCap = String(data.get('feeCap'))
+    if ([ticketCap, dailyLoss, feeCap].some(value => !/^[0-9]{1,18}([.][0-9]{1,18})?$/.test(value) || parseEther(value) <= 0n)) {
+      setNotice({ text: 'Settings not saved. Enter positive ETH limits with up to 18 decimal places.', error: true })
+      return
+    }
+    if (parseEther(dailyLoss) < parseEther(ticketCap)) {
+      setNotice({ text: `Settings not saved. Daily loss limit (${dailyLoss} ETH) must be at least the ticket cap (${ticketCap} ETH).`, error: true })
       return
     }
     await update({ revision: current.revision, sizeBps: size ? Math.round(Number(size) * 100) : null,
       liquidityUsd: Number(data.get('liquidity')), takeProfitBps: Math.round(Number(data.get('target')) * 100),
-      paused: data.get('paused') === 'on', ticketCap: String(data.get('ticketCap')),
-      dailyLoss: String(data.get('dailyLoss')), feeCap: String(data.get('feeCap')) })
+      paused: data.get('paused') === 'on', ticketCap, dailyLoss, feeCap })
   }
   const active = current && applied && (
     current.sizeBps === applied.sizeBps && current.liquidityUsd === applied.liquidityUsd &&
     current.takeProfitBps === applied.takeProfitBps && current.paused === applied.paused &&
-    current.ticketCap === applied.ticketCap && current.dailyLoss === applied.dailyLoss && current.feeCap === applied.feeCap
+    (current.ticketCap ?? null) === (applied.ticketCap ?? null) &&
+    (current.dailyLoss ?? null) === (applied.dailyLoss ?? null) &&
+    (current.feeCap ?? null) === (applied.feeCap ?? null)
   )
   return <ResizableCard resizeId="risk" className="panel desk-tool" id="risk">
     <div className="panel-head"><div><h2>Risk settings</h2><p>Changes apply to new entries. Open positions keep their original exit settings.</p></div>
       {current && <span className={'pill ' + (active ? 'good' : '')}>{active ? 'Applied' : 'Awaiting worker'}</span>}</div>
-    {current ? <form key={[current.revision, limits?.ticketCap, limits?.dailyLoss, limits?.feeCap].join(':')} onSubmit={submit} className="tool-body">
+    {current ? <form key={[current.revision, current.ticketCap ?? limits?.ticketCap, current.dailyLoss ?? limits?.dailyLoss, current.feeCap ?? limits?.feeCap].join(':')} onSubmit={submit} className="tool-body">
+      {notice && <p className={notice.error ? 'risk-error' : 'tool-note'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
       <fieldset className="risk-fields" disabled={saving}>
         <Label>Position size (%)<Input name="size" type="number" min=".01" max="100" step=".01" placeholder="Use ticket cap"
           defaultValue={current.sizeBps === null ? '' : current.sizeBps / 100}/></Label>
@@ -71,7 +81,7 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
       <div className="tool-actions"><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</Button>
         <Button type="button" disabled={saving} onClick={() => void update({ ...current, ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</Button>
         <Button type="button" disabled={saving} onClick={() => void update({ ...current, ticketCap: null, dailyLoss: null, feeCap: null })}>Reset all three limits</Button>
-        <span role="status">{notice}</span></div>
+      </div>
     </form> : <p className="empty">Waiting for risk settings.</p>}
   </ResizableCard>
 }

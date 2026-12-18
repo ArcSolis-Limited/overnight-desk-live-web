@@ -83,7 +83,8 @@ async function graphqlRequest<T>(options: {
   return payload
 }
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision ticketCap dailyLoss feeCap'
-const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
+const statusQuery = 'query ChainStatus($key: String!, $chainKey: String!) { getStatus(key: $key) worker(chain: $chainKey) { enabled running updatedAt message } }'
+const riskQuery = 'query ChainRisk($riskKey: String!) { getRisk(key: $riskKey) { ' + riskFields + ' } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 const themeKey = 'overnight-theme'
 const authorityWallets = withdrawalWallets()
@@ -232,7 +233,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
       { id, kind: healthy ? 'success' : 'info', description: healthy ? undefined : 'Retrying automatically.' })
   }, [alert])
   const [snapshot, setSnapshot] = useState<{ chain: string; data: Snapshot | null }>()
-  const [risk, setRisk] = useState<Risk | null>(null)
+  const [riskSnapshot, setRisk] = useState<{ chain: string; data: Risk | null }>()
   const [worker, setWorker] = useState<WorkerControl | null>(null)
   const [workerError, setWorkerError] = useState('')
   const [workerBusy, setWorkerBusy] = useState(false)
@@ -249,6 +250,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   const isRobinhood = chain.id === 'robinhood'
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
+  const risk = riskSnapshot?.chain === workerKey ? riskSnapshot.data : null
   const data = snapshot?.chain === workerKey ? snapshot.data : null
   const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
   const robinhoodData = isRobinhood && (data?.chainId === 4663 || data?.chainId === undefined) ? data : null
@@ -317,18 +319,31 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await graphqlRequest<{ getStatus: string | null; getRisk: Risk | null; worker: WorkerControl | null }>({
-          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey, chainKey: workerKey }
+        const riskRequest = graphqlRequest<{ getRisk: Risk | null }>({
+          query: riskQuery, variables: { riskKey: workerRiskKey }
+        }).then(result => {
+          if (!stale) {
+            setRisk({ chain: workerKey, data: result.data?.getRisk ?? null })
+            reportHealth('risk:' + workerKey, chain.label + ' risk settings', Boolean(result.data?.getRisk))
+          }
+        }).catch(() => {
+          if (!stale) {
+            setRisk({ chain: workerKey, data: null })
+            reportHealth('risk:' + workerKey, chain.label + ' risk settings', false)
+          }
+        })
+        const result = await graphqlRequest<{ getStatus: string | null; worker: WorkerControl | null }>({
+          query: statusQuery, variables: { key: workerKey, chainKey: workerKey }
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
           setSnapshot({ chain: workerKey, data: result.data?.getStatus ? JSON.parse(result.data.getStatus) : null })
-          setRisk(result.data?.getRisk ?? null)
           setWorker(result.data?.worker ?? null)
           setWorkerError('')
           setError('')
           reportHealth('desk:' + workerKey, chain.label + ' desk connection', true)
         }
+        await riskRequest
       } catch {
         if (!stale) {
           setError('Couldn’t load the latest snapshot. Check the desk connection and try again.')
@@ -350,7 +365,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
       query: riskMutation, variables: { riskKey: workerRiskKey, settings }
     })
     if (!('data' in result) || result.errors?.length || !result.data?.saveRisk) throw new Error('Risk save failed')
-    setRisk(result.data.saveRisk)
+    setRisk({ chain: workerKey, data: result.data.saveRisk })
     refresh(v => v + 1)
   }
 
@@ -467,7 +482,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
             chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={authenticated && <>
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
             wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
-          {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
+          {Boolean(risk || data) && <RiskPanel key={workerKey} current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
           <div id="desk-worker"><WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/></div>
         </>}/>
