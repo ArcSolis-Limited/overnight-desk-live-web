@@ -21,11 +21,6 @@ export type Pool = {
   buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string; age?: number
   provider?: Provider
 }
-export const newPoolWindowMs = 24 * 60 * 60 * 1000
-export function isNewPool(row: Pool, now = Date.now()) {
-  const created = Date.parse(row.createdAt ?? '')
-  return Number.isFinite(created) && created <= now && now - created <= newPoolWindowMs
-}
 export type CandleResolution = 1 | 5
 export type ChartInterval = 1 | 5 | 15 | 30 | 60
 
@@ -114,7 +109,6 @@ function nonnegative(value: unknown) {
 const addressPattern = /^0x[\da-f]{40}$/i
 const hashPattern = /^0x[\da-f]{64}$/i
 export const isPoolAddress = (value: string) => addressPattern.test(value) || hashPattern.test(value)
-const manualRobinhoodPool = '0xa791e5169faf703c0b63fd9552c33ec1128a773a00f5dc33a640da62a022cd35'
 
 function webURL(value: unknown) {
   if (typeof value !== 'string') return undefined
@@ -250,49 +244,13 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
   }
 
   async function discover(network: MarketNetwork, signal?: AbortSignal): Promise<Result<Pool[]>> {
-    const { dex: id, gecko: geckoId, seed } = networks[network]
+    const { gecko: geckoId } = networks[network]
     const issues: FeedIssue[] = []
-    const accept = (rows: Pool[]) => network === 'robinhood' ? rows.filter(row => row.pool !== manualRobinhoodPool) : rows
-    const readDex = (path: string) => dex<DexPair[] | DexResponse>(path, { group: 'pairs', ttl: ttl.discovery, signal })
-      .then(({ body }) => accept(dexPools(Array.isArray(body) ? body : pairs(body), id)))
-    const wantsRecent = true
-    const geckoDiscovery = async (endpoint: string) => attempt(network, 'GeckoTerminal', endpoint, signal, issues, async () =>
-      accept(geckoPools((await gecko<GeckoPools>(geckoId + '/' + endpoint + '?include=base_token,quote_token',
-        { group: 'markets', ttl: ttl.discovery, signal })).body, geckoId)))
-
-    const [primary, newPools] = await Promise.all([
-      attempt(network, 'DEX Screener', 'token pairs', signal, issues,
-        () => readDex('/token-pairs/v1/' + id + '/' + seed)),
-      wantsRecent ? geckoDiscovery('new_pools') : Promise.resolve(undefined),
-    ])
-    let rows = primary
-    if (!rows?.length && !issues.some(issue => issue.provider === 'DEX Screener')) rows = await attempt(network, 'DEX Screener', 'pair search', signal, issues,
-      () => readDex('/latest/dex/search?q=' + seed))
-    const recent = newPools ?? []
-
-    const byPool = new Map((rows ?? []).map(row => [row.pool, row]))
-    // The token-pairs endpoint returns a bounded list rather than a network-wide
-    // new-pool index. Look up newly indexed base tokens in the official batch
-    // token endpoint, and retain GeckoTerminal rows that Dex has not indexed yet.
-    const candidates = recentPools(recent).slice(0, 12)
-    const uncovered = candidates.filter(row => !byPool.has(row.pool))
-    const tokenAddresses = [...new Set(uncovered.flatMap(row => row.baseToken?.address ? [row.baseToken.address] : []))].sort()
-    if (tokenAddresses.length && !issues.some(issue => issue.provider === 'DEX Screener')) {
-      const enriched = await attempt(network, 'DEX Screener', 'new pool snapshots', signal, issues,
-        () => readDex('/tokens/v1/' + id + '/' + tokenAddresses.join(',')))
-      for (const row of enriched ?? []) {
-        if (uncovered.some(candidate => candidate.pool === row.pool)) byPool.set(row.pool, row)
-      }
-    }
-    for (const fresh of recent) {
-      const dexRow = byPool.get(fresh.pool)
-      // The base-token price and chart must describe the same asset.
-      byPool.set(fresh.pool, dexRow && dexRow.baseToken?.address === fresh.baseToken?.address
-        ? { ...dexRow, createdAt: dexRow.createdAt ?? fresh.createdAt, image: dexRow.image ?? fresh.image }
-        : fresh)
-    }
-    const unique = [...byPool.values()].filter(row => isNewPool(row, now()))
-    return { data: recentPools(unique).slice(0, 12), issues }
+    const data = await attempt(network, 'GeckoTerminal', 'new_pools', signal, issues, async () =>
+      geckoPools((await gecko<GeckoPools>(geckoId + '/new_pools',
+        { group: 'markets', ttl: ttl.discovery, signal })).body, geckoId)
+        .filter(row => row.baseToken && row.createdAt && Date.parse(row.createdAt) <= now()))
+    return { data: data ?? [], issues }
   }
 
   async function pair(network: MarketNetwork, address: string, signal?: AbortSignal, preferredBase?: string): Promise<Result<Pool | undefined>> {

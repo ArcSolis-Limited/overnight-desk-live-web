@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createMarketData, isNewPool, matchingWorkerHistory, mergeCandleWindows, mergeWorkerPools, parseCandles } from '../src/market-data.ts'
+import { createMarketData, matchingWorkerHistory, mergeCandleWindows, mergeWorkerPools, parseCandles } from '../src/market-data.ts'
 import { createMarketRequest } from '../src/market-request.mjs'
 
 const pool = '0x' + '12'.repeat(20)
@@ -21,26 +21,27 @@ const geckoPool = { data: {
 } }
 const json = (body, status = 200, headers) => Response.json(body, { status, headers })
 
-test('discovery and pair snapshots use the official DEX Screener endpoints and preserve current metadata', async () => {
+test('paper-compatible discovery uses Gecko new pools and pair snapshots use DEX Screener', async () => {
   const paths = []
   const service = createMarketData({ now: () => now, fetcher: async (input, request) => {
     const url = new URL(input)
     assert.equal(request.method, 'GET')
     if (url.host === 'api.geckoterminal.com') {
       assert.ok(url.pathname.endsWith('/new_pools'))
-      return json({ data: [] })
+      return json({ data: [{ ...geckoPool.data, attributes: { ...geckoPool.data.attributes,
+        pool_created_at: new Date(now - 1000).toISOString() } }] })
     }
     assert.equal(url.host, 'api.dexscreener.com')
     paths.push(url.pathname)
-    return json(url.pathname.startsWith('/token-pairs/') ? [dexPair, { ...dexPair, chainId: 'base' }] : { pairs: [dexPair] })
+    return json({ pairs: [dexPair] })
   } })
   const [discovery, snapshot, duplicate] = await Promise.all([service.discover('eth'), service.pair('eth', pool), service.pair('eth', pool.toUpperCase())])
-  assert.equal(paths.length, 2)
-  assert.match(paths[0], /^\/token-pairs\/v1\/ethereum\/0x/)
-  assert.equal(paths[1], '/latest/dex/pairs/ethereum/' + pool)
+  assert.equal(paths.length, 1)
+  assert.equal(paths[0], '/latest/dex/pairs/ethereum/' + pool)
   assert.deepEqual(snapshot, duplicate)
   assert.equal(discovery.data.length, 1)
-  for (const row of [discovery.data[0], snapshot.data]) {
+  assert.equal(discovery.data[0].provider, 'GeckoTerminal')
+  for (const row of [snapshot.data]) {
     assert.equal(row.provider, 'DEX Screener')
     assert.equal(row.liquidity, 7000)
     assert.equal(row.price, 12.5)
@@ -52,7 +53,7 @@ test('discovery and pair snapshots use the official DEX Screener endpoints and p
     assert.equal(row.image, dexPair.info.imageUrl)
   }
   await service.pair('eth', pool)
-  assert.equal(paths.length, 2)
+  assert.equal(paths.length, 1)
 })
 
 test('unindexed data uses GeckoTerminal, with DEX Screener supplying missing token images', async () => {
@@ -71,8 +72,7 @@ test('unindexed data uses GeckoTerminal, with DEX Screener supplying missing tok
   assert.equal(result.data.liquidity, 300)
   assert.equal(result.data.image, dexPair.info.imageUrl)
   assert.deepEqual(result.issues, [])
-  // A token endpoint may index the exact pair even if the direct lookup missed.
-  assert.equal((await service.discover('eth')).data[0].provider, 'DEX Screener')
+  assert.deepEqual((await service.discover('eth')).data, [])
 })
 
 test('on 429, honor Retry-After and use GeckoTerminal without retrying DEX Screener before the deadline', async () => {
@@ -225,7 +225,7 @@ test('one-minute history and backfill request native one-minute candles with sep
   assert.equal(calls.filter(url => url.pathname.endsWith('/trades')).length, 1)
 })
 
-test('recent-pool discovery runs even when the wrapped-native token list succeeds and keeps Gecko-only new pairs', async () => {
+test('discovery preserves paper new-pool feed order without DEX seed pools', async () => {
   const newer = '0x' + '56'.repeat(32)
   const otherNew = '0x' + '78'.repeat(32)
   const otherBase = '0x' + 'ab'.repeat(20)
@@ -242,21 +242,14 @@ test('recent-pool discovery runs even when the wrapped-native token list succeed
       gecko(newer, base, 'NEW / WETH', newTime),
       gecko(otherNew, otherBase, 'FRESH / ETH', now - 10_000),
     ] })
-    if (url.pathname.startsWith('/token-pairs/')) return json([{ ...dexPair, pairCreatedAt: now - 3600_000 }])
-    if (url.pathname.startsWith('/tokens/')) {
-      assert.ok(url.pathname.includes(base))
-      assert.ok(url.pathname.includes(otherBase))
-      return json([{ ...dexPair, pairAddress: newer, pairCreatedAt: newTime }])
-    }
     throw new Error('Unexpected endpoint')
   } })
   const { data, issues } = await service.discover('eth')
-  assert.deepEqual(data.map(row => row.pool), [otherNew, newer, pool])
+  assert.deepEqual(data.map(row => row.pool), [newer, otherNew])
   assert.equal(data[0].provider, 'GeckoTerminal')
-  assert.equal(data[1].provider, 'DEX Screener')
-  assert.equal(data[1].price, 12.5)
+  assert.equal(data[1].provider, 'GeckoTerminal')
   assert.deepEqual(issues, [])
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 1)
 })
 
 test('selected fresh pool retains the identified token when DEX Screener reports the opposite orientation', async () => {
@@ -284,13 +277,7 @@ test('worker-discovered pools remain visible alongside current provider pools an
   assert.equal(result[1].stage, 'Watching')
 })
 
-test('new pool filter rejects older and undated pools', () => {
-  assert.equal(isNewPool({ createdAt: new Date(now - 60_000).toISOString() }, now), true)
-  assert.equal(isNewPool({ createdAt: new Date(now - 25 * 3600_000).toISOString() }, now), false)
-  assert.equal(isNewPool({}, now), false)
-})
-
-test('all chains request new pools and exclude older seed pairs', async () => {
+test('all chains request the paper new-pools endpoint without DEX seed pairs', async () => {
   for (const network of ['arc', 'base', 'bsc', 'eth', 'elysium', 'robinhood']) {
     const geckoPaths = []
     const service = createMarketData({ now: () => now, fetcher: async input => {

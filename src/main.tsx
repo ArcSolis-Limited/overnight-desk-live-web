@@ -17,7 +17,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 
 import { ChainMenubar } from './terminal-controls'
 import { chains, type Chain, type Measure } from './markets'
-import { isNewPool, isPoolAddress, matchingWorkerHistory, mergeWorkerPools, type ChartInterval, type FeedIssue } from './market-data'
+import { isPoolAddress, matchingWorkerHistory, type ChartInterval, type FeedIssue } from './market-data'
 import { formatFeedIssue, recordMarketIssue } from './market-feed'
 import { useMarketDiscovery, useMarketHistory, useMarketPair } from './use-market-data'
 import { DeskFooter } from './desk-footer'
@@ -238,13 +238,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   const [workerError, setWorkerError] = useState('')
   const [workerBusy, setWorkerBusy] = useState(false)
   const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
-  const [selection, setSelection] = useState<Partial<Record<Chain['id'], string>>>(() => {
-    try {
-      const stored = JSON.parse(readPreference('overnight-last-chart-pool') ?? '{}')
-      return chains.some(chain => chain.id === stored?.chain) && typeof stored?.pool === 'string' && isPoolAddress(stored.pool)
-        ? { [stored.chain]: stored.pool.toLowerCase() } : {}
-    } catch { return {} }
-  })
+  const [selection, setSelection] = useState<Partial<Record<Chain['id'], string>>>({})
   const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
   const [version, refresh] = useState(0)
   const isRobinhood = chain.id === 'robinhood'
@@ -258,17 +252,25 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   const publicPools = useMarketDiscovery(chain.id, version)
   const discoveredPools = publicPools?.rows ?? []
   const workerPools = (marketSnapshot?.pools ?? []).filter(row => row.stage !== 'Manual route')
-  const pools = (chain.id === 'eth' || chain.id === 'robinhood'
-    ? mergeWorkerPools(discoveredPools, workerPools, marketSnapshot?.marketAt) : discoveredPools).filter(row => isNewPool(row))
+  const openPool = data?.mode === 'live' ? data.position?.pool ?? data.positions?.[0]?.pool : undefined
+  const openWorkerPool = workerPools.find(row => row.pool === openPool)
+  const pools = openWorkerPool && !discoveredPools.some(row => row.pool === openPool)
+    ? [openWorkerPool, ...discoveredPools] : discoveredPools
   const visible = new Map(pools.map(row => [row.pool, row]))
   const selectedAddress = selection[chain.id]
-  const poolAddress = selectedAddress && visible.has(selectedAddress) ? selectedAddress : visible.keys().next().value
+  const poolAddress = selectedAddress && visible.has(selectedAddress) ? selectedAddress
+    : openPool && isPoolAddress(openPool) ? openPool : visible.keys().next().value
   const previousPool = useRef<{ network: string; row: Pool }>()
   const discovered = poolAddress ? visible.get(poolAddress) : undefined
   const lastSelected = previousPool.current?.network === chain.id && previousPool.current.row.pool === poolAddress ? previousPool.current.row : undefined
   const pair = useMarketPair(chain.id, poolAddress, version, lastSelected?.baseToken?.address ?? discovered?.baseToken?.address)
   const matchingDiscovery = !lastSelected?.baseToken || discovered?.baseToken?.address === lastSelected.baseToken.address ? discovered : undefined
-  const current = pair?.failed ? matchingDiscovery ?? pair.row ?? lastSelected : pair?.row ?? matchingDiscovery ?? lastSelected
+  const snapshotRow = pair?.failed ? undefined : pair?.row
+  const current = snapshotRow && matchingDiscovery ? {
+    ...snapshotRow, name: matchingDiscovery.name, symbol: matchingDiscovery.symbol ?? snapshotRow.symbol,
+    baseToken: matchingDiscovery.baseToken, quoteToken: matchingDiscovery.quoteToken,
+    createdAt: matchingDiscovery.createdAt, image: snapshotRow.image ?? matchingDiscovery.image,
+  } : pair?.failed ? matchingDiscovery ?? pair.row ?? lastSelected : snapshotRow ?? matchingDiscovery ?? lastSelected
   useEffect(() => {
     if (current) previousPool.current = { network: chain.id, row: current }
   }, [chain.id, current])
@@ -290,14 +292,10 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   const displayCandles = history.candles ?? workerCandles
 
   function setSelectedPool(address: string) {
-    if (isPoolAddress(address)) setSelection(previous => ({ ...previous, [chain.id]: address }))
+    if (isPoolAddress(address)) {
+      setSelection(previous => ({ ...previous, [chain.id]: address }))
+    }
   }
-
-  useEffect(() => {
-    if (!poolAddress || !isPoolAddress(poolAddress) || (!selection[chain.id] && !publicPools)) return
-    setSelection(previous => previous[chain.id] ? previous : { ...previous, [chain.id]: poolAddress })
-    if (authenticated) writePreference('overnight-last-chart-pool', JSON.stringify({ chain: chain.id, pool: poolAddress }))
-  }, [authenticated, chain.id, poolAddress, selection, publicPools])
 
   useEffect(() => {
     if (publicPools) reportHealth('feed:' + chain.id, chain.label + ' pool feed', !publicPools.failed)
@@ -460,6 +458,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
       network={<ChainMenubar chain={chain} onChange={next => {
         if (next.id === chain.id) return
         setChain(next)
+        setSelection({})
         writePreference('overnight-live-chain', next.id)
       }}/>}
       watchControl={pool && <button type="button" onClick={() => {
