@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createMarketData, matchingWorkerHistory, mergeCandleWindows, mergeWorkerPools, parseCandles } from '../src/market-data.ts'
+import { createMarketData, isNewPool, matchingWorkerHistory, mergeCandleWindows, mergeWorkerPools, parseCandles } from '../src/market-data.ts'
 import { createMarketRequest } from '../src/market-request.mjs'
 
 const pool = '0x' + '12'.repeat(20)
@@ -13,6 +13,7 @@ const dexPair = {
   baseToken: { address: base, symbol: 'ABC' }, quoteToken: { address: quote, symbol: 'ETH' },
   txns: { m5: { buys: 3, sells: 2 } }, marketCap: 120_000, fdv: 160_000, volume: { h24: 43 },
   info: { imageUrl: 'https://images.example.test/pool.png' },
+  pairCreatedAt: now - 180_000,
 }
 const geckoPool = { data: {
   attributes: { address: pool, name: 'Gecko pool', base_token_price_usd: '4', reserve_in_usd: '300', fdv_usd: '4000' },
@@ -22,7 +23,7 @@ const json = (body, status = 200, headers) => Response.json(body, { status, head
 
 test('discovery and pair snapshots use the official DEX Screener endpoints and preserve current metadata', async () => {
   const paths = []
-  const service = createMarketData({ fetcher: async (input, request) => {
+  const service = createMarketData({ now: () => now, fetcher: async (input, request) => {
     const url = new URL(input)
     assert.equal(request.method, 'GET')
     if (url.host === 'api.geckoterminal.com') {
@@ -55,7 +56,7 @@ test('discovery and pair snapshots use the official DEX Screener endpoints and p
 })
 
 test('unindexed data uses GeckoTerminal, with DEX Screener supplying missing token images', async () => {
-  const service = createMarketData({ fetcher: async input => {
+  const service = createMarketData({ now: () => now, fetcher: async input => {
     const url = new URL(input)
     if (url.pathname.startsWith('/tokens/')) {
       assert.equal(url.pathname, '/tokens/v1/ethereum/' + base)
@@ -241,7 +242,7 @@ test('recent-pool discovery runs even when the wrapped-native token list succeed
       gecko(newer, base, 'NEW / WETH', newTime),
       gecko(otherNew, otherBase, 'FRESH / ETH', now - 10_000),
     ] })
-    if (url.pathname.startsWith('/token-pairs/')) return json([{ ...dexPair, pairCreatedAt: now - 86400_000 }])
+    if (url.pathname.startsWith('/token-pairs/')) return json([{ ...dexPair, pairCreatedAt: now - 3600_000 }])
     if (url.pathname.startsWith('/tokens/')) {
       assert.ok(url.pathname.includes(base))
       assert.ok(url.pathname.includes(otherBase))
@@ -281,4 +282,29 @@ test('worker-discovered pools remain visible alongside current provider pools an
   assert.equal(result[0].createdAt, new Date(now-60_000).toISOString())
   assert.equal(result[1].price, 2)
   assert.equal(result[1].stage, 'Watching')
+})
+
+test('new pool filter rejects older and undated pools', () => {
+  assert.equal(isNewPool({ createdAt: new Date(now - 60_000).toISOString() }, now), true)
+  assert.equal(isNewPool({ createdAt: new Date(now - 25 * 3600_000).toISOString() }, now), false)
+  assert.equal(isNewPool({}, now), false)
+})
+
+test('all chains request new pools and exclude older seed pairs', async () => {
+  for (const network of ['arc', 'base', 'bsc', 'eth', 'elysium', 'robinhood']) {
+    const geckoPaths = []
+    const service = createMarketData({ now: () => now, fetcher: async input => {
+      const url = new URL(input)
+      if (url.host === 'api.geckoterminal.com') {
+        geckoPaths.push(url.pathname)
+        return json({ data: [] })
+      }
+      return json([{ ...dexPair, chainId: network === 'eth' ? 'ethereum' : network === 'bsc' ? 'bsc' : network,
+        pairCreatedAt: now - 2 * 86400_000 }])
+    } })
+    const result = await service.discover(network)
+    assert.deepEqual(result.data, [])
+    assert.equal(geckoPaths.length, 1)
+    assert.ok(geckoPaths[0].endsWith('/new_pools'))
+  }
 })

@@ -21,6 +21,11 @@ export type Pool = {
   buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string; age?: number
   provider?: Provider
 }
+export const newPoolWindowMs = 24 * 60 * 60 * 1000
+export function isNewPool(row: Pool, now = Date.now()) {
+  const created = Date.parse(row.createdAt ?? '')
+  return Number.isFinite(created) && created <= now && now - created <= newPoolWindowMs
+}
 export type CandleResolution = 1 | 5
 export type ChartInterval = 1 | 5 | 15 | 30 | 60
 
@@ -250,7 +255,7 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
     const accept = (rows: Pool[]) => network === 'robinhood' ? rows.filter(row => row.pool !== manualRobinhoodPool) : rows
     const readDex = (path: string) => dex<DexPair[] | DexResponse>(path, { group: 'pairs', ttl: ttl.discovery, signal })
       .then(({ body }) => accept(dexPools(Array.isArray(body) ? body : pairs(body), id)))
-    const wantsRecent = network === 'eth' || network === 'robinhood'
+    const wantsRecent = true
     const geckoDiscovery = async (endpoint: string) => attempt(network, 'GeckoTerminal', endpoint, signal, issues, async () =>
       accept(geckoPools((await gecko<GeckoPools>(geckoId + '/' + endpoint + '?include=base_token,quote_token',
         { group: 'markets', ttl: ttl.discovery, signal })).body, geckoId)))
@@ -263,10 +268,7 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
     let rows = primary
     if (!rows?.length && !issues.some(issue => issue.provider === 'DEX Screener')) rows = await attempt(network, 'DEX Screener', 'pair search', signal, issues,
       () => readDex('/latest/dex/search?q=' + seed))
-    let recent = newPools ?? []
-    if (!rows?.length && !recent.length) {
-      recent = await geckoDiscovery(network === 'eth' ? 'pools' : wantsRecent ? 'new_pools' : 'trending_pools') ?? []
-    }
+    const recent = newPools ?? []
 
     const byPool = new Map((rows ?? []).map(row => [row.pool, row]))
     // The token-pairs endpoint returns a bounded list rather than a network-wide
@@ -289,8 +291,8 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
         ? { ...dexRow, createdAt: dexRow.createdAt ?? fresh.createdAt, image: dexRow.image ?? fresh.image }
         : fresh)
     }
-    const unique = [...byPool.values()]
-    return { data: (wantsRecent ? recentPools(unique) : unique).slice(0, 12), issues }
+    const unique = [...byPool.values()].filter(row => isNewPool(row, now()))
+    return { data: recentPools(unique).slice(0, 12), issues }
   }
 
   async function pair(network: MarketNetwork, address: string, signal?: AbortSignal, preferredBase?: string): Promise<Result<Pool | undefined>> {

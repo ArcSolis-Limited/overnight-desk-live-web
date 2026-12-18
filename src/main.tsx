@@ -17,7 +17,7 @@ import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
 
 import { ChainMenubar } from './terminal-controls'
 import { chains, type Chain, type Measure } from './markets'
-import { isPoolAddress, matchingWorkerHistory, mergeWorkerPools, type ChartInterval, type FeedIssue } from './market-data'
+import { isNewPool, isPoolAddress, matchingWorkerHistory, mergeWorkerPools, type ChartInterval, type FeedIssue } from './market-data'
 import { formatFeedIssue, recordMarketIssue } from './market-feed'
 import { useMarketDiscovery, useMarketHistory, useMarketPair } from './use-market-data'
 import { DeskFooter } from './desk-footer'
@@ -258,10 +258,11 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
   const publicPools = useMarketDiscovery(chain.id, version)
   const discoveredPools = publicPools?.rows ?? []
   const workerPools = (marketSnapshot?.pools ?? []).filter(row => row.stage !== 'Manual route')
-  const pools = chain.id === 'eth' || chain.id === 'robinhood'
-    ? mergeWorkerPools(discoveredPools, workerPools, marketSnapshot?.marketAt) : discoveredPools
+  const pools = (chain.id === 'eth' || chain.id === 'robinhood'
+    ? mergeWorkerPools(discoveredPools, workerPools, marketSnapshot?.marketAt) : discoveredPools).filter(row => isNewPool(row))
   const visible = new Map(pools.map(row => [row.pool, row]))
-  const poolAddress = selection[chain.id] ?? visible.keys().next().value
+  const selectedAddress = selection[chain.id]
+  const poolAddress = selectedAddress && visible.has(selectedAddress) ? selectedAddress : visible.keys().next().value
   const previousPool = useRef<{ network: string; row: Pool }>()
   const discovered = poolAddress ? visible.get(poolAddress) : undefined
   const lastSelected = previousPool.current?.network === chain.id && previousPool.current.row.pool === poolAddress ? previousPool.current.row : undefined

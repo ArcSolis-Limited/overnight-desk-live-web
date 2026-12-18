@@ -263,7 +263,8 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     </div>
     {pool ? <TradingViewChart key={chain.id + ':' + pool.pool} network={chain.id} pool={pool.pool}
       base={pool.baseToken?.address} symbol={pool.symbol || pool.name} theme={theme} measure={chartMeasure}
-      multiplier={multiplier} interval={interval} onInterval={setInterval}/> :
+      multiplier={multiplier} interval={interval} onInterval={setInterval}
+      cachedCandles={data?.candles} cachedResolution={interval === 1 ? 1 : 5}/> :
       <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : selected ? 'Market data for the selected pool is unavailable.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
   </ResizableCard>
 }

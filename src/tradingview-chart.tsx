@@ -3,9 +3,10 @@ import { marketData } from './market-feed'
 import type { Candle, MarketNetwork } from './market-data'
 
 type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number }
-type Widget = { remove: () => void; onChartReady: (callback: () => void) => void;
+type Widget = { remove: () => void; onChartReady: (callback: () => void) => void; resetCache: () => void;
   subscribe: (event: string, callback: () => void) => void; save: () => Promise<object>;
   activeChart: () => { setResolution: (value: string, callback?: () => void) => void;
+    resetData: () => void;
     onIntervalChanged: () => { subscribe: (context: null, callback: (value: string) => void) => void } } }
 type TradingViewGlobal = { widget: new (options: Record<string, unknown>) => Widget }
 declare global { interface Window { TradingView?: TradingViewGlobal } }
@@ -29,15 +30,27 @@ function bar([time, open, high, low, close, volume]: Candle, multiplier: number)
     low: low * multiplier, close: close * multiplier, volume }
 }
 
-export function TradingViewChart({ network, pool, base, symbol, theme, measure, multiplier, interval, onInterval }: {
+export function TradingViewChart({ network, pool, base, symbol, theme, measure, multiplier, interval, onInterval, cachedCandles, cachedResolution }: {
   network: MarketNetwork; pool: string; base?: string; symbol: string; theme: 'light' | 'dark';
-  measure: 'price' | 'cap'; multiplier: number; interval: number; onInterval: (value: 1 | 5 | 15 | 30 | 60) => void
+  measure: 'price' | 'cap'; multiplier: number; interval: number; onInterval: (value: 1 | 5 | 15 | 30 | 60) => void;
+  cachedCandles?: Candle[]; cachedResolution: 1 | 5
 }) {
   const host = useRef<HTMLDivElement>(null)
   const widget = useRef<Widget | null>(null)
   const intervalRef = useRef(interval)
   const onIntervalRef = useRef(onInterval)
   onIntervalRef.current = onInterval
+  const cacheRef = useRef({ candles: cachedCandles, resolution: cachedResolution })
+  cacheRef.current = { candles: cachedCandles, resolution: cachedResolution }
+  const cacheLoaded = useRef(Boolean(cachedCandles?.length))
+
+  useEffect(() => {
+    if (!cacheLoaded.current && cachedCandles?.length && widget.current) {
+      cacheLoaded.current = true
+      widget.current.resetCache()
+      widget.current.activeChart().resetData()
+    }
+  }, [cachedCandles])
 
   useEffect(() => {
     if (!host.current) return
@@ -61,11 +74,20 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
         done: (bars: Bar[], meta: { noData: boolean }) => void, fail: (reason: string) => void) => {
         try {
           const native = resolution === '1' ? 1 : 5
+          const cached = cacheRef.current
+          const available = cached.resolution === native ? cached.candles?.filter(row => row[0] < period.to) ?? [] : []
+          if (available.length && period.to > available[0][0]) {
+            const bars = available.slice(-period.countBack).map(row => bar(row, multiplier))
+            lastHistory.set(resolution, bars[bars.length - 1].time)
+            setTimeout(() => done(bars, { noData: false }), 0)
+            return
+          }
           const collected = new Map<number, Bar>()
           let before = period.to
           let exhausted = false
-          for (let page = 0; page < 12 && collected.size < period.countBack; page++) {
-            const result = await marketData.candles(network, pool, { base, resolution: native, before: before - 1 })
+          for (let page = 0; page < 3 && collected.size < period.countBack; page++) {
+            const result = await marketData.candles(network, pool, { base, resolution: native,
+              ...(page === 0 && period.to > Date.now() / 1000 - 60 ? {} : { before: before - 1 }) })
             if (!result.data) throw new Error(result.issues.map(issue => issue.message).join(', ') || 'OHLCV unavailable')
             const rows = result.data.candles.filter(candle => candle[0] < period.to && candle[0] < before)
             if (!rows.length) { exhausted = true; break }
@@ -108,6 +130,11 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
         overrides: { 'paneProperties.backgroundType': 'solid',
           'paneProperties.background': theme === 'dark' ? '#15171a' : '#ffffff' } })
       widget.current.onChartReady(() => {
+        if (!cacheLoaded.current && cacheRef.current.candles?.length && widget.current) {
+          cacheLoaded.current = true
+          widget.current.resetCache()
+          widget.current.activeChart().resetData()
+        }
         widget.current?.activeChart().onIntervalChanged().subscribe(null, value => {
           const parsed = Number(value)
           if (parsed === 1 || parsed === 5 || parsed === 15 || parsed === 30 || parsed === 60) {
