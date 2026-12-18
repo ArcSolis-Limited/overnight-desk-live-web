@@ -1,23 +1,27 @@
-import { initializeDeskSigners, UserDesk } from './user-desk'
+import { initializeDeskSigners, loadManagedAddresses, UserDesk } from './user-desk'
 import { NotificationMenu, Notifications, clearNotificationHistory, useNotifications } from './notifications'
 import { DeskAppearance, DeskPanes, resetDeskLayout } from './desk-layout-controls'
 import { useGroupRef } from 'react-resizable-panels'
 import { Amplify } from 'aws-amplify'
 import { fetchAuthSession } from 'aws-amplify/auth'
-import { Wallets } from './wallets'
 import { OperatorLogin } from './operator-login'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import {AccountMenu, AccountPage} from './account'
 import { ThemeSwitcher, type ThemePreference } from './ui'
-import { PoolChart, RiskPanel, WalletFloat, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
+import { PoolChart, RiskPanel, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
   type Activity, type Pending, type Pool, type Position, type TradeData } from './workspace'
 
 import { ChainMenubar } from './terminal-controls'
-import { chains, fetchPools, fetchPoolDetails, type Chain, type Measure } from './markets'
+import { chains, type Chain, type Measure } from './markets'
+import { isPoolAddress, matchingWorkerHistory, mergeWorkerPools, type ChartInterval, type FeedIssue } from './market-data'
+import { formatFeedIssue, recordMarketIssue } from './market-feed'
+import { useMarketDiscovery, useMarketHistory, useMarketPair } from './use-market-data'
 import { DeskFooter } from './desk-footer'
+import { useDeskPortfolio, withdrawalWallets, type PortfolioRow, type WalletAddresses } from './desk-balances'
 import {
   withdrawalMutation,
   withdrawalReadQuery,
@@ -41,8 +45,10 @@ type Snapshot = {
   limits?: Limits
   chartData?: ChartData
   position: Position | null
+  positions?: Position[]
   pending?: Pending | null
   tradeData?: TradeData
+  marketFeedIssues?: Omit<FeedIssue, 'network'>[]
   telegram: { queued: number }
   pools: Pool[]
   activity: Activity[]
@@ -76,11 +82,12 @@ async function graphqlRequest<T>(options: {
   if (payload.errors?.length) throw new Error(payload.errors[0]?.message ?? 'GraphQL error.')
   return payload
 }
-const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
-const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
+const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision ticketCap dailyLoss feeCap'
+const statusQuery = 'query ChainStatus($key: String!, $chainKey: String!) { getStatus(key: $key) worker(chain: $chainKey) { enabled running updatedAt message } }'
+const riskQuery = 'query ChainRisk($riskKey: String!) { getRisk(key: $riskKey) { ' + riskFields + ' } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 const themeKey = 'overnight-theme'
-const walletPanelKey = 'overnight-live-wallet-panel'
+const authorityWallets = withdrawalWallets()
 
 function initialTheme(): ThemePreference {
   const saved = readPreference(themeKey)
@@ -102,22 +109,111 @@ function useTheme() {
 }
 
 function Brand() {
-  return <a className="brand" href="#" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
+  return <a className="brand" href="/" aria-label="Overnight Desk Live"><span aria-hidden="true" className="brand-icon">◒</span><span className="brand-label">Overnight Desk <small>LIVE</small></span></a>
 }
 
-function Dashboard({ signOut }: { signOut: () => void }) {
+function DeskHeader({ authenticated, onAuth, network, watchControl, theme }: {
+  authenticated: boolean; onAuth: () => void; network?: React.ReactNode; watchControl?: React.ReactNode
+  theme: ReturnType<typeof useTheme>
+}) {
+  return <header className="top"><div className="shell top-inner"><Brand/>{network}
+    <div className="top-actions">
+      {authenticated && import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
+      <NotificationMenu watchControl={watchControl}/>
+      <ThemeSwitcher value={theme.preference} onChange={theme.choose}/>
+      <AccountMenu authenticated={authenticated} onAuth={onAuth}/>
+    </div>
+  </div></header>
+}
+
+async function readWithdrawal(id: string) {
+  const result = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
+    query: withdrawalReadQuery,
+    variables: { id },
+  })
+  return result.data?.readWithdrawal ?? null
+}
+
+async function saveWithdrawal(draft: WithdrawalDraft) {
+  const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
+    query: withdrawalMutation,
+    variables: {
+      withdrawal: {
+        chain: withdrawalEnum(draft.chain),
+        amount: draft.amount,
+        destination: draft.destination,
+        requestedAt: new Date().toISOString(),
+      },
+    },
+  })
+  const created = result.data?.requestWithdrawal
+  if (!created) throw new Error('Withdrawal request failed.')
+  return created
+}
+
+const operatorWithdrawal = { saveWithdrawal, readWithdrawal, addresses: authorityWallets }
+
+function useWalletDetails(operator: boolean | undefined, walletRevision: number) {
+  const [addresses, setAddresses] = useState<WalletAddresses>({})
+  const [robinhoodLimit, setRobinhoodLimit] = useState<string>()
+  useEffect(() => {
+    if (operator === undefined) return
+    const controller = new AbortController()
+    async function refresh() {
+      if (!operator) {
+        const managed = await loadManagedAddresses(controller.signal).catch(() => undefined)
+        if (managed && !controller.signal.aborted) setAddresses(managed)
+        return
+      }
+      const states = await Promise.allSettled(chains.map(async network => {
+        const key = network.id === 'eth' ? 'ethereum' : network.id
+        const result = await graphqlRequest<{ getStatus: string | null }>({
+          query: 'query WalletAddress($key: String!) { getStatus(key: $key) }', variables: { key },
+        })
+        const output = result.data?.getStatus ? JSON.parse(result.data.getStatus) as Snapshot : null
+        return { network: network.id, address: output?.wallet, limit: output?.limits?.maxWithdrawalEth, issues: output?.marketFeedIssues ?? [] }
+      }))
+      if (controller.signal.aborted) return
+      const updates = states.flatMap(state => state.status === 'fulfilled' ? [state.value] : [])
+      for (const { network, issues } of updates) {
+        for (const issue of issues) recordMarketIssue({ ...issue, network, source: 'Worker' })
+      }
+      const robinhood = updates.find(update => update.network === 'robinhood')
+      if (robinhood) setRobinhoodLimit(robinhood.limit)
+      setAddresses(previous => {
+        const next = { ...previous }
+        for (const { network, address } of updates) {
+          if (address) next[network] = address
+          else delete next[network]
+        }
+        return next
+      })
+    }
+    void refresh()
+    const timer = setInterval(refresh, 120_000)
+    return () => { controller.abort(); clearInterval(timer) }
+  }, [operator, walletRevision])
+  return { addresses, robinhoodLimit }
+}
+
+function DeskPage({ signOut, portfolio, withdrawal, children }: {
+  signOut: () => void; portfolio: PortfolioRow[]; withdrawal?: React.ComponentProps<typeof DeskFooter>['withdrawal']; children: React.ReactNode
+}) {
+  const theme = useTheme()
+  return <div className="desk-layout">
+    <DeskHeader authenticated onAuth={signOut} theme={theme}/>
+    <div className="desk-scroll desk-secondary">{children}</div>
+    <DeskFooter portfolio={portfolio} withdrawal={withdrawal}
+      appearance={<DeskAppearance key={theme.theme} theme={theme.theme}/>}/>
+  </div>
+}
+
+function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
+  authenticated: boolean; onAuth: () => void; portfolio?: PortfolioRow[]; withdrawal?: React.ComponentProps<typeof DeskFooter>['withdrawal']
+}) {
   const { theme, preference, choose } = useTheme()
   const columnGroup = useGroupRef()
   const rowGroup = useGroupRef()
-  const lockWallet = useRef<() => Promise<void>>()
-  const registerWalletLock = useCallback((lock?: () => Promise<void>) => { lockWallet.current = lock }, [])
-  const [walletOpen, setWalletOpen] = useState(() => readPreference(walletPanelKey) === 'open')
-  const walletButton = useRef<HTMLButtonElement>(null)
-  function showWallet(open: boolean) {
-    setWalletOpen(open)
-    writePreference(walletPanelKey, open ? 'open' : 'minimized')
-    if (!open) walletButton.current?.focus()
-  }
   const { notify: alert } = useNotifications()
   const lastActivity = useRef<{ chain: string; newest: number }>()
   const notify = useCallback((text: string) => alert('settings', text), [alert])
@@ -137,79 +233,117 @@ function Dashboard({ signOut }: { signOut: () => void }) {
       { id, kind: healthy ? 'success' : 'info', description: healthy ? undefined : 'Retrying automatically.' })
   }, [alert])
   const [snapshot, setSnapshot] = useState<{ chain: string; data: Snapshot | null }>()
-  const [risk, setRisk] = useState<Risk | null>(null)
+  const [riskSnapshot, setRisk] = useState<{ chain: string; data: Risk | null }>()
   const [worker, setWorker] = useState<WorkerControl | null>(null)
   const [workerError, setWorkerError] = useState('')
   const [workerBusy, setWorkerBusy] = useState(false)
-  const [selectedPool, setSelectedPool] = useState('')
   const [chain, setChain] = useState<Chain>(() => chains.find(item => item.id === readPreference('overnight-live-chain')) ?? chains[5])
+  const [selection, setSelection] = useState<Partial<Record<Chain['id'], string>>>(() => {
+    try {
+      const stored = JSON.parse(readPreference('overnight-last-chart-pool') ?? '{}')
+      return chains.some(chain => chain.id === stored?.chain) && typeof stored?.pool === 'string' && isPoolAddress(stored.pool)
+        ? { [stored.chain]: stored.pool.toLowerCase() } : {}
+    } catch { return {} }
+  })
   const [measure, setMeasure] = useState<Measure>(() => readPreference('overnight-live-measure') === 'price' ? 'price' : 'cap')
-  const [publicPools, setPublicPools] = useState<{ chain: string; rows: Pool[]; failed?: boolean }>()
-  const [publicDetails, setPublicDetails] = useState<{ key: string; data: Awaited<ReturnType<typeof fetchPoolDetails>> }>()
-  const [metadata, setMetadata] = useState<Pool>()
+  const [version, refresh] = useState(0)
   const isRobinhood = chain.id === 'robinhood'
   const workerKey = chain.id === 'eth' ? 'ethereum' : chain.id
   const workerRiskKey = workerKey + '-risk'
+  const risk = riskSnapshot?.chain === workerKey ? riskSnapshot.data : null
   const data = snapshot?.chain === workerKey ? snapshot.data : null
   const ethereumData = chain.id === 'eth' && data?.chainId === 1 ? data : null
   const robinhoodData = isRobinhood && (data?.chainId === 4663 || data?.chainId === undefined) ? data : null
   const marketSnapshot = robinhoodData ?? ethereumData
-  // The worker can still include manual-only markets in its regular snapshot.
-  const scannedPools = useMemo(() => (data?.pools ?? []).filter(row => row.stage !== 'Manual route'), [data?.pools])
-  const workerPools = ethereumData ? scannedPools : []
-  const robinhoodPools = robinhoodData ? scannedPools : []
-  const needsPublicPools = !isRobinhood || robinhoodPools.length === 0
-  const discoveredPools = publicPools?.chain === chain.id ? publicPools.rows : []
-  const monitoredPools = workerPools.filter(row => row.pool === ethereumData?.pending?.pool ||
-    row.pool === ethereumData?.position?.pool ||
-    (!ethereumData?.position?.pool && row.name === ethereumData?.position?.name))
-  const visiblePools = isRobinhood ? (robinhoodPools.length ? robinhoodPools : discoveredPools) :
-    chain.id === 'eth' && !discoveredPools.length ? workerPools : [
-    ...monitoredPools.filter(row => !discoveredPools.some(pool => pool.pool === row.pool)),
-    ...discoveredPools.map(row => {
-      const worker = workerPools.find(pool => pool.pool === row.pool)
-      return worker ? { ...row, stage: worker.stage, feeBps: worker.feeBps, tickSpacing: worker.tickSpacing } : row
-    })
-  ]
-  const preferredPool = isRobinhood && robinhoodPools.length
-    ? robinhoodPools.find(row => /discovered/i.test(row.stage ?? '')) ?? robinhoodPools[robinhoodPools.length - 1]
-    : visiblePools[0]
-  const basePool = visiblePools.find(row => row.pool === selectedPool) ?? preferredPool
-  const pool = basePool && metadata?.pool === basePool.pool && isRobinhood
-    ? { ...basePool, marketCap: basePool.marketCap ?? metadata.marketCap, symbol: metadata.symbol, image: metadata.image }
-    : basePool
-  const poolAddress = basePool?.pool
+  const publicPools = useMarketDiscovery(chain.id, version)
+  const discoveredPools = publicPools?.rows ?? []
+  const workerPools = (marketSnapshot?.pools ?? []).filter(row => row.stage !== 'Manual route')
+  const pools = chain.id === 'eth' || chain.id === 'robinhood'
+    ? mergeWorkerPools(discoveredPools, workerPools, marketSnapshot?.marketAt) : discoveredPools
+  const visible = new Map(pools.map(row => [row.pool, row]))
+  const poolAddress = selection[chain.id] ?? visible.keys().next().value
+  const previousPool = useRef<{ network: string; row: Pool }>()
+  const discovered = poolAddress ? visible.get(poolAddress) : undefined
+  const lastSelected = previousPool.current?.network === chain.id && previousPool.current.row.pool === poolAddress ? previousPool.current.row : undefined
+  const pair = useMarketPair(chain.id, poolAddress, version, lastSelected?.baseToken?.address ?? discovered?.baseToken?.address)
+  const matchingDiscovery = !lastSelected?.baseToken || discovered?.baseToken?.address === lastSelected.baseToken.address ? discovered : undefined
+  const current = pair?.failed ? matchingDiscovery ?? pair.row ?? lastSelected : pair?.row ?? matchingDiscovery ?? lastSelected
+  useEffect(() => {
+    if (current) previousPool.current = { network: chain.id, row: current }
+  }, [chain.id, current])
+  if (current) visible.set(current.pool, current)
+  const visiblePools = [...visible.values()].map(row => {
+    const worker = workerPools.find(item => item.pool === row.pool)
+    return worker ? { ...row, stage: worker.stage, feeBps: worker.feeBps ?? row.feeBps, tickSpacing: worker.tickSpacing ?? row.tickSpacing } : row
+  })
+  const pool = visiblePools.find(row => row.pool === poolAddress)
+  const baseToken = pool?.baseToken?.address
+  const [chartInterval, setChartInterval] = useState<ChartInterval>(5)
+  const resolution = chartInterval === 1 ? 1 : 5
+  const history = useMarketHistory(chain.id, poolAddress, baseToken, version, resolution)
   const detailsKey = chain.id + ':' + poolAddress
-  const activity = isRobinhood ? data?.activity ?? [] : []
-  const currentDetails = publicDetails?.key === detailsKey ? publicDetails.data : undefined
-  const workerCandles = poolAddress ? marketSnapshot?.chartData?.[poolAddress] : undefined
-  const cachedCandles = workerCandles?.candles.length && Date.now() - Date.parse(workerCandles.checkedAt) < 180_000
-    ? workerCandles : undefined
-  const workerTrades = poolAddress ? marketSnapshot?.tradeData?.[poolAddress] : undefined
-  const recentWorkerTrades = Boolean(workerTrades && Date.now() - Date.parse(workerTrades.checkedAt) < 180_000)
-  const marketTrades = recentWorkerTrades ? workerTrades : currentDetails?.trades ?? workerTrades
-  const displayCandles = cachedCandles ?? currentDetails?.candles ?? workerCandles
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [version, refresh] = useState(0)
+  const activity = data?.activity ?? []
+  const workerCandles = resolution === 5 && pool ? matchingWorkerHistory(marketSnapshot?.chartData?.[pool.pool], baseToken) : undefined
+  const workerTrades = pool && matchingWorkerHistory(marketSnapshot?.tradeData?.[pool.pool], baseToken)
+  const marketTrades = pool ? history.details?.trades ?? workerTrades : undefined
+  const displayCandles = history.candles ?? workerCandles
+
+  function setSelectedPool(address: string) {
+    if (isPoolAddress(address)) setSelection(previous => ({ ...previous, [chain.id]: address }))
+  }
 
   useEffect(() => {
+    if (!poolAddress || !isPoolAddress(poolAddress) || (!selection[chain.id] && !publicPools)) return
+    setSelection(previous => previous[chain.id] ? previous : { ...previous, [chain.id]: poolAddress })
+    if (authenticated) writePreference('overnight-last-chart-pool', JSON.stringify({ chain: chain.id, pool: poolAddress }))
+  }, [authenticated, chain.id, poolAddress, selection, publicPools])
+
+  useEffect(() => {
+    if (publicPools) reportHealth('feed:' + chain.id, chain.label + ' pool feed', !publicPools.failed)
+  }, [publicPools, chain.id, chain.label, reportHealth])
+
+  useEffect(() => {
+    if (history.details) reportHealth('chart:' + detailsKey, chain.label + ' chart data', !history.details.candlesFailed)
+  }, [history.details, detailsKey, chain.label, reportHealth])
+
+  useEffect(() => {
+    for (const issue of data?.marketFeedIssues ?? []) recordMarketIssue({ ...issue, network: chain.id, source: 'Worker' })
+  }, [data, chain.id])
+
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!authenticated) return
     let stale = false
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await graphqlRequest<{ getStatus: string | null; getRisk: Risk | null; worker: WorkerControl | null }>({
-          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey, chainKey: workerKey }
+        const riskRequest = graphqlRequest<{ getRisk: Risk | null }>({
+          query: riskQuery, variables: { riskKey: workerRiskKey }
+        }).then(result => {
+          if (!stale) {
+            setRisk({ chain: workerKey, data: result.data?.getRisk ?? null })
+            reportHealth('risk:' + workerKey, chain.label + ' risk settings', Boolean(result.data?.getRisk))
+          }
+        }).catch(() => {
+          if (!stale) {
+            setRisk({ chain: workerKey, data: null })
+            reportHealth('risk:' + workerKey, chain.label + ' risk settings', false)
+          }
+        })
+        const result = await graphqlRequest<{ getStatus: string | null; worker: WorkerControl | null }>({
+          query: statusQuery, variables: { key: workerKey, chainKey: workerKey }
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
           setSnapshot({ chain: workerKey, data: result.data?.getStatus ? JSON.parse(result.data.getStatus) : null })
-          setRisk(result.data?.getRisk ?? null)
           setWorker(result.data?.worker ?? null)
           setWorkerError('')
           setError('')
           reportHealth('desk:' + workerKey, chain.label + ' desk connection', true)
         }
+        await riskRequest
       } catch {
         if (!stale) {
           setError('Couldn’t load the latest snapshot. Check the desk connection and try again.')
@@ -224,69 +358,14 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     }
     void poll()
     return () => { stale = true; clearTimeout(timer) }
-  }, [version, workerKey, chain.label, reportHealth])
-
-  useEffect(() => {
-    if (!needsPublicPools) return
-    const controller = new AbortController()
-    async function load() {
-      try {
-        const rows = await fetchPools(chain, controller.signal)
-        if (!rows.length) throw new Error('No pools returned')
-        if (!controller.signal.aborted) {
-          setPublicPools({ chain: chain.id, rows })
-          reportHealth('feed:' + chain.id, chain.label + ' pool feed', true)
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setPublicPools(previous => ({
-            chain: chain.id, rows: previous?.chain === chain.id ? previous.rows : [], failed: true
-          }))
-          reportHealth('feed:' + chain.id, chain.label + ' pool feed', false)
-        }
-      }
-    }
-    void load()
-    const timer = setInterval(load, 120_000)
-    return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, needsPublicPools, version, reportHealth])
-
-  useEffect(() => {
-    if (!poolAddress) return
-    const controller = new AbortController()
-    const address = poolAddress
-    async function load() {
-      if (isRobinhood && !needsPublicPools) {
-        void fetchPools(chain, controller.signal, address).then(([found]) => {
-          if (!controller.signal.aborted && found) setMetadata(found)
-        }).catch(() => { /* Keep the last metadata on provider errors. */ })
-      }
-      if (cachedCandles && recentWorkerTrades) return
-      const details = await fetchPoolDetails(chain, address, controller.signal)
-      if (controller.signal.aborted) return
-      if (!cachedCandles && (details.candles || details.candlesFailed)) {
-        reportHealth('chart:' + detailsKey, chain.label + ' chart data', Boolean(details.candles))
-      }
-      setPublicDetails(previous => ({
-        key: detailsKey,
-        data: {
-          candlesFailed: details.candlesFailed,
-          candles: details.candles ?? (previous?.key === detailsKey ? previous.data.candles : undefined),
-          trades: details.trades ?? (previous?.key === detailsKey ? previous.data.trades : undefined)
-        }
-      }))
-    }
-    void load()
-    const timer = setInterval(load, 120_000)
-    return () => { controller.abort(); clearInterval(timer) }
-  }, [chain, detailsKey, poolAddress, isRobinhood, needsPublicPools, Boolean(cachedCandles), recentWorkerTrades, version, reportHealth])
+  }, [authenticated, version, workerKey, chain.label, reportHealth])
 
   async function saveRisk(settings: Risk) {
     const result = await graphqlRequest<{ saveRisk: Risk | null }>({
       query: riskMutation, variables: { riskKey: workerRiskKey, settings }
     })
     if (!('data' in result) || result.errors?.length || !result.data?.saveRisk) throw new Error('Risk save failed')
-    setRisk(result.data.saveRisk)
+    setRisk({ chain: workerKey, data: result.data.saveRisk })
     refresh(v => v + 1)
   }
 
@@ -311,37 +390,6 @@ function Dashboard({ signOut }: { signOut: () => void }) {
     }
   }
   
-  const readWithdrawal = useCallback(async (id: string) => {
-    const result = await graphqlRequest<{ readWithdrawal: Withdrawal | null }>({
-      query: withdrawalReadQuery,
-      variables: { id },
-    })
-    if (result.errors?.length) {
-      throw new Error(result.errors[0]?.message ?? "Couldn't read withdrawal status.")
-    }
-    return result.data?.readWithdrawal ?? null
-  }, [])
-
-  const saveWithdrawalDraft = useCallback(async (draft: WithdrawalDraft) => {
-    const result = await graphqlRequest<{ requestWithdrawal: Withdrawal }>({
-      query: withdrawalMutation,
-      variables: {
-        withdrawal: {
-          chain: withdrawalEnum(draft.chain),
-          amount: draft.amount,
-          destination: draft.destination,
-          requestedAt: new Date().toISOString(),
-        },
-      },
-    })
-    if (result.errors?.length) {
-      throw new Error(result.errors[0]?.message ?? 'Withdrawal request failed.')
-    }
-    const created = result.data?.requestWithdrawal
-    if (!created) throw new Error('Withdrawal request failed.')
-    return created
-  }, [])
-
   useEffect(() => {
     if (!data) return
     const previous = lastActivity.current
@@ -361,7 +409,7 @@ function Dashboard({ signOut }: { signOut: () => void }) {
 
   const liquidityFloor = marketSnapshot?.liquidityFloor || 20_000
   useEffect(() => {
-    if (publicPools?.chain === chain.id && publicPools.failed && !marketSnapshot) return
+    if (publicPools?.failed && !marketSnapshot) return
     for (const row of visiblePools) {
       const key = chain.id + ':' + row.pool
       if (!watched.includes(key)) continue
@@ -384,66 +432,71 @@ function Dashboard({ signOut }: { signOut: () => void }) {
   const status = isRobinhood
     ? delayed ? 'Stale snapshot' : data?.mode === 'shadow' && data.stage === 'running' ? 'Awaiting live signer' : data?.stage ?? (loading ? 'Connecting' : 'No snapshot')
     : data ? (delayed ? 'Stale snapshot' : data.stage ?? 'Worker')
-      : publicPools?.chain !== chain.id ? 'Connecting' : publicPools.failed ? 'Feed unavailable' : 'Market data'
+      : !publicPools ? 'Connecting' : publicPools.failed ? 'Feed unavailable' : 'Market data'
   const position = data?.mode === 'live' && data?.position && (data.position.pool ? data.position.pool === pool?.pool : data.position.name === pool?.name)
     ? data.position : null
-  const pending = data?.mode === 'live' && data?.pending && data.pending.pool === pool?.pool ? data.pending : null
+  const pending = data?.mode === 'live' ? data.pending : null
+
+  const poolFeedFailed = publicPools?.failed
+  const serviceDetails = [
+    error, data?.issue,
+    delayed ? 'The latest worker snapshot is stale.' : null,
+    data?.stage === 'degraded' ? 'The worker reported degraded service.' : null,
+    data?.stage === 'disconnected' ? 'The worker reported that it is disconnected.' : null,
+    poolFeedFailed ? chain.label + ' pool feed unavailable.' + (visiblePools.length ? ' Showing the last available pools.' : '') : null,
+    pair?.failed ? 'Current pair data is unavailable.' : null,
+    history.details?.candlesFailed ? 'Chart data is delayed.' : null,
+    history.details?.tradesFailed ? 'Swap history is delayed.' : null,
+    ...[...(publicPools?.issues ?? []), ...(pair?.issues ?? []), ...(history.details?.issues ?? []),
+      ...(history.older?.issues ?? [])].map(formatFeedIssue),
+    ...(data?.marketFeedIssues ?? []).map(issue => formatFeedIssue({ ...issue, network: chain.id })),
+  ].filter((message): message is string => Boolean(message))
+  const disconnected = data?.stage === 'disconnected' || (Boolean(error) && !data) || (poolFeedFailed && !visiblePools.length && !data)
+  const tone = disconnected ? 'disconnected' : serviceDetails.length ? 'degraded' : status === 'running' ? 'good' : undefined
 
   return <div className="desk-layout">
-    <header className="top"><div className="shell top-inner"><Brand/>
-      <ChainMenubar chain={chain} onChange={next => {
+    <DeskHeader authenticated={authenticated} onAuth={onAuth} theme={{ preference, theme, choose }}
+      network={<ChainMenubar chain={chain} onChange={next => {
         if (next.id === chain.id) return
-        setSelectedPool('')
         setChain(next)
         writePreference('overnight-live-chain', next.id)
-      }}/>
-      <div className="top-actions">
-      {import.meta.env.VITE_DESK_TENANT_URL && <a href="?page=desk">My desk</a>}
-      <a href="?page=wallets">Wallets</a>
-      <NotificationMenu watchControl={pool && <button type="button" onClick={() => {
+      }}/>}
+      watchControl={pool && <button type="button" onClick={() => {
         const next = watched.includes(detailsKey) ? watched.filter(key => key !== detailsKey) : [...watched, detailsKey]
         previousLiquidity.current.delete(detailsKey)
         setWatched(next)
         writePreference('overnight-watched-pools', JSON.stringify(next))
       }}>{watched.includes(detailsKey) ? 'Unwatch' : 'Watch'} {pool.name}</button>}/>
-      <ThemeSwitcher value={preference} onChange={choose}/>
-      <button onClick={signOut}>Sign out</button>
-    </div></div></header>
     <main className="desk-scroll desk-workspace"><div className="desk-workspace-inner">
-      {error && <p className="notice" role="status">{error}</p>}
-      {data?.issue && <p className="notice" role="status">{data.issue}</p>}
-      {needsPublicPools && publicPools?.chain === chain.id && publicPools.failed &&
-        <p className="notice" role="status">{chain.label} pool feed unavailable.{visiblePools.length > 0 && ' Showing the last available pools.'}</p>}
       <DeskPanes columnGroup={columnGroup} rowGroup={rowGroup} chart={<PoolChart pools={pool ? visiblePools.map(row => row.pool === pool.pool ? pool : row) : visiblePools}
-            selected={pool?.pool ?? selectedPool} choose={setSelectedPool}
+            selected={poolAddress ?? ''} choose={setSelectedPool}
             charts={pool && displayCandles ? { [pool.pool]: displayCandles } : undefined}
             trades={marketTrades?.trades}
-            stale={Boolean(!cachedCandles && currentDetails?.candlesFailed)}
+            stale={history.details?.candlesFailed}
+            onEarlierRange={pool && history.candles ? history.loadEarlier : undefined}
+            interval={chartInterval} setInterval={setChartInterval}
             theme={theme} measure={measure} setMeasure={next => { setMeasure(next); writePreference('overnight-live-measure', next) }}
-            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel pool={pool} pools={visiblePools} market={marketTrades}
-            position={position} pending={pending} activity={activity}
+            chain={chain} refresh={() => refresh(v => v + 1)}/>} activity={<TradePanel marketOnly={!authenticated} pool={pool} pools={visiblePools} market={marketTrades}
+            positions={data?.mode === 'live' ? data.positions ?? (data.position ? [data.position] : []) : []} pending={pending} activity={activity}
             mode={data?.mode ?? 'unavailable'} wallet={data?.wallet}
-            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={<>
+            chain={chain} measure={measure} onSelectPool={setSelectedPool}/>} rail={authenticated && <>
           <ExecutionTicket key={chain.id + ':' + pool?.pool} pool={pool} position={position} mode={data?.mode ?? 'unavailable'}
             wallet={data?.wallet} notify={notify} chain={chain} measure={measure}/>
-          {Boolean(risk || data) && <RiskPanel current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
+          {Boolean(risk || data) && <RiskPanel key={workerKey} current={risk} applied={data?.risk} limits={data?.limits} shadow={data?.mode === 'shadow'} save={saveRisk} notify={notify}/>}
           <div id="desk-worker"><WorkerCard worker={worker} busy={workerBusy} error={workerError} onToggle={setWorkerState}
             available={['ethereum', 'robinhood', 'elysium'].includes(workerKey)} chainLabel={chain.label}/></div>
         </>}/>
     </div></main>
-    <DeskFooter wallet={data?.wallet} position={data?.mode === 'live' ? data.position : null}
-      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={status} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
-            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}
-      walletOpen={walletOpen} walletButton={walletButton} openWallet={() => showWallet(true)}/>
-    <WalletFloat theme={theme} registerLock={registerWalletLock}
-      open={walletOpen} minimize={() => showWallet(false)}
-      saveWithdrawal={saveWithdrawalDraft} readWithdrawal={readWithdrawal}
-      maxWithdrawal={data?.limits?.maxWithdrawalEth} notify={text => alert('wallet', text, { kind: 'success' })}/>
+    <DeskFooter portfolio={portfolio} tone={tone} details={[...new Set(serviceDetails)]}
+      withdrawal={withdrawal}
+      appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={disconnected ? 'Disconnected' : tone === 'degraded' ? 'Degraded' : authenticated ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Worker heartbeat <b>{time(data.updatedAt)}</b></span>
+            <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}/>
   </div>
 }
 
 function SignedInDesk({ signOut }: { signOut: () => void }) {
   const [operator, setOperator] = useState<boolean>()
+  const [walletRevision, setWalletRevision] = useState(0)
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
@@ -453,27 +506,32 @@ function SignedInDesk({ signOut }: { signOut: () => void }) {
       if (!token) { setError('Sign in again to continue.'); return }
       const groups = token.payload['cognito:groups']
       const isOperator = Array.isArray(groups) && groups.includes('SuperUsers')
-      if (isOperator || !import.meta.env.VITE_DESK_TENANT_URL) {
-        setOperator(isOperator)
-        return
-      }
-      void initializeDeskSigners().catch(() => {
+      setOperator(isOperator)
+      if (isOperator || !import.meta.env.VITE_DESK_TENANT_URL) return
+      void initializeDeskSigners().then(() => {
+        if (active) setWalletRevision(value => value + 1)
+      }).catch(() => {
         // The desk remains available. A later sign-in retries recoverable provisioning.
-      }).finally(() => { if (active) setOperator(false) })
+      })
     }).catch(() => { if (active) setError('Unable to verify your session.') })
     return () => { active = false }
   }, [])
+  const { addresses, robinhoodLimit } = useWalletDetails(operator, walletRevision)
+  const portfolio = useDeskPortfolio(operator === undefined ? undefined : addresses, operator ? authorityWallets : undefined)
+  const withdrawal = operator ? { ...operatorWithdrawal, maxWithdrawal: robinhoodLimit } : undefined
   const page = new URLSearchParams(location.search).get('page')
   if (operator === undefined) return <main className="shell offline">
     <p role="status">{error || 'Opening your desk…'}</p>{error && <button onClick={signOut}>Sign out</button>}
   </main>
-  if (page === 'wallets') return <Wallets signOut={signOut} operator={operator}/>
-  if (!operator || page === 'desk') return <UserDesk signOut={signOut} operator={operator}/>
-  return <Dashboard signOut={signOut}/>
+  const settings = ['security','profile','account','billing','api','settings'].includes(page ?? '')
+  if (settings || !operator || page === 'desk') return <DeskPage signOut={signOut} portfolio={portfolio} withdrawal={withdrawal}>
+    {settings ? <AccountPage logout={signOut}/> : <UserDesk portfolio={portfolio} managedAddresses={operator ? {} : addresses}/>}
+  </DeskPage>
+  return <Dashboard authenticated onAuth={signOut} portfolio={portfolio} withdrawal={withdrawal}/>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <OperatorLogin>{signOut => {
+  {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
     const endSession = () => { clearNotificationHistory(); signOut() }
     return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
   }}</OperatorLogin> :

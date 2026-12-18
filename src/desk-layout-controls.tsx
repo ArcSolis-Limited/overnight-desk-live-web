@@ -1,3 +1,4 @@
+import { Palette as PaletteIcon } from 'lucide-react'
 import { useNotifications } from './notifications'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Group, Panel, Separator, type GroupImperativeHandle, type Layout } from 'react-resizable-panels'
@@ -69,7 +70,7 @@ function loadPalette(theme: string): Palette {
   } catch { return {} }
 }
 
-export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'; resetLayout: () => void }) {
+export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'; resetLayout?: () => void }) {
   const { notify } = useNotifications()
   const dialog = useRef<HTMLDialogElement>(null)
   const resets = useRef(new Set<string>())
@@ -100,7 +101,7 @@ export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'
   }
 
   return <>
-    <Button type="button" className="desk-theme-launch" aria-label="Customize colors" onClick={open}>Colors</Button>
+    <Button type="button" className="desk-theme-launch" aria-label="Customize appearance" title="Customize appearance" onClick={open}><PaletteIcon size={14} aria-hidden="true"/></Button>
     <dialog ref={dialog} className="desk-theme-dialog" aria-labelledby="desk-theme-title" onClose={() => {
       if (resets.current.size) {
         notify('settings', 'Default ' + [...resets.current].join(' and ') + ' restored', { kind: 'success' })
@@ -115,7 +116,7 @@ export function DeskAppearance({ theme, resetLayout }: { theme: 'light' | 'dark'
           onChange={event => update({ ...palette, [key]: event.target.value })}/></label>
       )}</div>
       <Button type="button" onClick={() => { update({}); resets.current.add('colors') }}>Reset colors</Button>
-      <Button type="button" onClick={() => { resetLayout(); resets.current.add('pane sizes') }}>Reset pane sizes</Button>
+      {resetLayout && <Button type="button" onClick={() => { resetLayout(); resets.current.add('pane sizes') }}>Reset pane sizes</Button>}
     </dialog>
   </>
 }

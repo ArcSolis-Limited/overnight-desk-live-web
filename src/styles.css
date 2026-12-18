@@ -84,6 +84,7 @@ button[aria-pressed=true]{background:var(--selected);border-color:var(--accent)}
 .tool-note,.wallet-list p,.rail-note{font-size:.8rem;color:var(--muted);margin:9px 0;line-height:1.45}.tool-actions span{font-size:.79rem;color:var(--muted)}
 #chart .tool-body{padding-bottom:8px}
 .risk-fields input[type=checkbox]{accent-color:var(--accent)}
+.risk-error{color:var(--warn);font-size:.85rem;margin:0 0 10px;line-height:1.45}
 .trade-panel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 10px;padding:5px 10px;border-bottom:1px solid var(--line)}
 .trade-tabs,.trade-filters{display:flex;gap:3px}.trade-tabs button,.trade-filters button{background:transparent;border-color:transparent;text-transform:capitalize;font-size:.81rem;color:var(--muted)}
 .trade-tabs button[aria-pressed=true],.trade-filters button[aria-pressed=true]{background:var(--selected);color:var(--accent);border-color:transparent}
@@ -430,22 +431,19 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
   display: inline-flex;
   align-items: center;
   flex: none;
-  gap: 6px;
-  padding: 2px 7px;
+  gap: 7px;
+  min-height: 27px;
+  padding: 2px 8px;
   border: 1px solid var(--line);
+  border-radius: 999px;
   background: var(--background);
-  color: var(--muted);
-  font-size: .6875rem;
-  font-weight: 500;
-}
-.portfolio-pill output {
-  border-left: 1px solid var(--line);
-  padding-left: 6px;
   color: var(--text);
   font-size: .75rem;
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.portfolio-pill > span { border-left: 1px solid var(--line); padding-left: 7px; }
+.portfolio-pill[aria-expanded=true] { background: var(--selected); }
 .wallet-launch {
   display: inline-flex;
   align-items: center;
@@ -849,3 +847,55 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .desk-chart-settings-layer[open] { display: flex; }
 .desk-chart-settings-layer::backdrop { background: rgb(0 0 0 / 50%); }
 .desk-chart-settings-panel { max-height: calc(100dvh - 16px); background: hsl(var(--card)); }
+
+.desk-secondary > main { min-height: 0; }
+.top-actions .notification-trigger { width: 26px; height: 26px; min-height: 26px; padding: 0; }
+.top-actions .notification-trigger svg { width: 13px; height: 13px; }
+.desk-footer-inner { overflow: visible; }
+.network-health { position: relative; }
+.network-indicator { display: inline-flex; align-items: center; gap: 5px; }
+.network-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.network-indicator.degraded { color: var(--warning, #e8a444); }
+.network-indicator.disconnected { color: var(--sell); }
+.network-status-context {
+  display: none; position: absolute; bottom: 100%; right: 0; min-width: 220px;
+  width: max-content; max-width: min(340px, 85vw); white-space: normal;
+  padding: 10px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 8px 20px #0004; font-size: .75rem; gap: 8px;
+}
+.network-health:hover .network-status-context, .network-health:focus-within .network-status-context { display: flex; }
+.network-status-context svg { flex: none; }
+.network-status-context ul { margin: 0; padding-left: 14px; }
+.portfolio-popover { z-index: 110; width: min(430px, calc(100vw - 24px)); padding: 0 10px 10px; box-shadow: 0 8px 24px #0005; }
+.portfolio-popover .panel-head { padding: 7px 0; }
+.portfolio-balances { width: 100%; font-size: .75rem; }
+.portfolio-balances th, .portfolio-balances td { padding: 6px; }
+.portfolio-balances td:not(:first-child), .portfolio-balances thead th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.desk-network-name { display: inline-flex; align-items: center; gap: 6px; }
+.panel.wallet-float { width: min(340px, calc(100% - 24px)); overflow: auto; }
+.wallet-float .tool-body { padding: 8px; }
+.wallet-float .wallet-panel { padding: 0; min-height: 0; border: 0; }
+.managed-wallets { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; font-size: .75rem; }
+.managed-wallets li { display: grid; gap: 4px; }
+.managed-wallets a { overflow-wrap: anywhere; }
+.wallet-float .withdrawal-field-row:empty { display: none; }
+.wallet-float .withdrawal-fields-grid { grid-template-columns: 1fr; }
+.withdrawal-networks .desk-network-name, .withdrawal-network-menu .chain-menu-item {
+  display: inline-flex;
+  align-items: center;
+  font-size: calc(1rem - 4px);
+  line-height: 1;
+}
+.withdrawal-networks .desk-network-name { min-height: 27px; }
+.withdrawal-network-menu .chain-menu-item { display: flex; }
+.withdrawal-networks .coin-icon, .withdrawal-network-menu .coin-icon, .withdrawal-networks svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  font-size: inherit;
+}
+.withdrawal-network-menu { z-index: 120; }
+.withdrawal-equivalent { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: .72rem; color: var(--muted); }
+.withdrawal-equivalent strong { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.withdrawal-gas { font-size: .65rem; }
+@media (max-width: 650px) { .footer-health .updates { display: none; } }

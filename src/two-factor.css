@@ -1,0 +1,6 @@
+.od-mfa {font:400 14px/1.5 Geist,sans-serif}
+.od-mfa-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0}
+.od-policy {position:relative;display:inline-flex;border-radius:99px}
+.od-policy button[role=switch]:disabled {pointer-events:none;filter:grayscale(1);opacity:.55}
+.od-policy [role=tooltip] {position:absolute;z-index:5;right:0;bottom:calc(100% + 8px);width:min(240px,65vw);border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text);padding:10px;font-size:13px;visibility:hidden}
+.od-policy:hover [role=tooltip],.od-policy:focus-within [role=tooltip] {visibility:visible}
