@@ -5,7 +5,8 @@ import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
 import { compactUSD, price, time, type Pool, type Trade, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
 
-export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string }
+export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string;
+  ticketCap?: string | null; dailyLoss?: string | null; feeCap?: string | null }
 export type Limits = { ticketCap: string; dailyLoss: string; feeCap: string; maxWithdrawalEth?: string }
 import type { Candle, ChartInterval } from './market-data'
 export type { Candle } from './market-data'
@@ -37,29 +38,39 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
     if (!current) return
     const data = new FormData(event.currentTarget)
     const size = data.get('size')
+    if (Number(data.get('dailyLoss')) < Number(data.get('ticketCap'))) {
+      setNotice('Daily loss limit must be at least the ticket cap.')
+      return
+    }
     await update({ revision: current.revision, sizeBps: size ? Math.round(Number(size) * 100) : null,
       liquidityUsd: Number(data.get('liquidity')), takeProfitBps: Math.round(Number(data.get('target')) * 100),
-      paused: data.get('paused') === 'on' })
+      paused: data.get('paused') === 'on', ticketCap: String(data.get('ticketCap')),
+      dailyLoss: String(data.get('dailyLoss')), feeCap: String(data.get('feeCap')) })
   }
   const active = current && applied && (
     current.sizeBps === applied.sizeBps && current.liquidityUsd === applied.liquidityUsd &&
-    current.takeProfitBps === applied.takeProfitBps && current.paused === applied.paused
+    current.takeProfitBps === applied.takeProfitBps && current.paused === applied.paused &&
+    current.ticketCap === applied.ticketCap && current.dailyLoss === applied.dailyLoss && current.feeCap === applied.feeCap
   )
   return <ResizableCard resizeId="risk" className="panel desk-tool" id="risk">
     <div className="panel-head"><div><h2>Risk settings</h2><p>Changes apply to new entries. Open positions keep their original exit settings.</p></div>
       {current && <span className={'pill ' + (active ? 'good' : '')}>{active ? 'Applied' : 'Awaiting worker'}</span>}</div>
-    {current ? <form key={current.revision} onSubmit={submit} className="tool-body">
+    {current ? <form key={[current.revision, limits?.ticketCap, limits?.dailyLoss, limits?.feeCap].join(':')} onSubmit={submit} className="tool-body">
       <fieldset className="risk-fields" disabled={saving}>
         <Label>Position size (%)<Input name="size" type="number" min=".01" max="100" step=".01" placeholder="Use ticket cap"
           defaultValue={current.sizeBps === null ? '' : current.sizeBps / 100}/></Label>
         <Label>Liquidity floor (USD)<Input name="liquidity" type="number" required min="0" max="1000000000" step="1" defaultValue={current.liquidityUsd}/></Label>
         <Label>Take profit (%)<Input name="target" type="number" required min=".01" max="10000" step=".01" defaultValue={current.takeProfitBps / 100}/></Label>
+        <Label>Ticket cap (ETH equivalent)<Input name="ticketCap" type="text" inputMode="decimal" required pattern="[0-9]+([.][0-9]{1,18})?" defaultValue={current.ticketCap ?? limits?.ticketCap ?? '0.001'}/></Label>
+        <Label>Daily loss limit (ETH equivalent)<Input name="dailyLoss" type="text" inputMode="decimal" required pattern="[0-9]+([.][0-9]{1,18})?" defaultValue={current.dailyLoss ?? limits?.dailyLoss ?? '0.003'}/></Label>
+        <Label>Gas fee cap (ETH per transaction)<Input name="feeCap" type="text" inputMode="decimal" required pattern="[0-9]+([.][0-9]{1,18})?" defaultValue={current.feeCap ?? limits?.feeCap ?? '0.0001'}/></Label>
         <Label className="check-field"><Input name="paused" type="checkbox" defaultChecked={current.paused}/> Pause new entries</Label>
       </fieldset>
       {limits && <p className="tool-note">Ticket cap {limits.ticketCap} ETH equivalent · Daily loss limit {limits.dailyLoss} ETH equivalent · Gas cap {limits.feeCap} ETH per transaction.</p>}
       <p className="tool-note">{shadow ? 'Shadow sizing uses the ticket cap as the simulated budget.' : 'Position sizing uses the available execution wallet balance, up to the ticket cap.'}</p>
       <div className="tool-actions"><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</Button>
-        <Button type="button" disabled={saving} onClick={() => void update({ ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</Button>
+        <Button type="button" disabled={saving} onClick={() => void update({ ...current, ...defaultRisk, revision: current.revision, paused: current.paused })}>Restore sizing defaults</Button>
+        <Button type="button" disabled={saving} onClick={() => void update({ ...current, ticketCap: null, dailyLoss: null, feeCap: null })}>Reset all three limits</Button>
         <span role="status">{notice}</span></div>
     </form> : <p className="empty">Waiting for risk settings.</p>}
   </ResizableCard>

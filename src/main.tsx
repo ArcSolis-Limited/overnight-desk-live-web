@@ -82,7 +82,7 @@ async function graphqlRequest<T>(options: {
   if (payload.errors?.length) throw new Error(payload.errors[0]?.message ?? 'GraphQL error.')
   return payload
 }
-const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision'
+const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision ticketCap dailyLoss feeCap'
 const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 const themeKey = 'overnight-theme'
