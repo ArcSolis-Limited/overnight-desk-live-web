@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Button, Input, Label, NativeSelect, Progress, Trace, type TraceStep } from './ui'
+import { Button, Input, Label, Progress, Trace, type TraceStep } from './ui'
 import { CoinIcon } from './terminal-controls'
+import * as Menubar from '@radix-ui/react-menubar'
+import { formatEther } from 'viem'
+import { ChevronDown } from 'lucide-react'
+import { decimalWei, convertWei, equivalent, nativeIsEth, useDeskBalances, useGasEstimate, useWithdrawalPrices, type WalletAddresses } from './desk-balances'
 import { chainImage, chainTicker } from './markets'
 import {
   amountError,
@@ -8,6 +12,7 @@ import {
   errorMessage,
   formatTime,
   isActive,
+  normalizeChain,
   normalizeDestination,
   normalizeStatus,
   statusClass,
@@ -23,6 +28,8 @@ type Props = {
   readWithdrawal?: (id: string) => Promise<Withdrawal | null>
   notify?: (text: string) => void
   maxWithdrawal?: string
+  addresses: WalletAddresses
+  visible: boolean
 }
 
 type FieldErrors = { amount?: string; destination?: string }
@@ -49,7 +56,7 @@ function withdrawalTrace(withdrawal: Withdrawal): TraceStep[] {
   const status = normalizeStatus(withdrawal.status)
   const updatedAt = withdrawal.updatedAt ?? withdrawal.requestedAt
   const updatedText = formatTime(updatedAt)
-  const detail = `${withdrawal.amount} ${chainLabel(withdrawal.chain)} to ${shortAddress(withdrawal.destination)}`
+  const detail = `${withdrawal.amount} ${chainTicker(normalizeChain(withdrawal.chain))} on ${chainLabel(withdrawal.chain)} to ${shortAddress(withdrawal.destination)}`
   const failure = withdrawal.error ? ` ${withdrawal.error}` : ''
   return [
     {
@@ -79,7 +86,9 @@ function withdrawalTrace(withdrawal: Withdrawal): TraceStep[] {
         ? `Submitted to ${chainLabel(withdrawal.chain)}.`
         : status === 'processing'
           ? `The transaction is being submitted to ${chainLabel(withdrawal.chain)}.`
-          : `Waiting for ${chainLabel(withdrawal.chain)} to receive the transaction.`,
+          : status === 'failed' && !withdrawal.txHash
+            ? 'The transaction was never submitted.'
+            : `Waiting for ${chainLabel(withdrawal.chain)} to receive the transaction.`,
     },
     {
       label: 'Confirmation',
@@ -108,9 +117,9 @@ function WithdrawalProgress({ withdrawal, statusError, onStartAnother }: {
     <div className="withdrawal-progress-head">
       <div>
         <p className="withdrawal-progress-kicker">Withdrawal</p>
-        <h3 id="withdrawal-progress-heading">{withdrawal.amount} {chainTicker(withdrawal.chain)}</h3>
+        <h3 id="withdrawal-progress-heading">{withdrawal.amount} {chainTicker(normalizeChain(withdrawal.chain))}</h3>
         <p className="withdrawal-progress-destination">
-          <CoinIcon image={chainImage(withdrawal.chain)} symbol={chainTicker(withdrawal.chain)}
+          <CoinIcon image={chainImage(normalizeChain(withdrawal.chain))} symbol={chainTicker(normalizeChain(withdrawal.chain))}
             name={chainLabel(withdrawal.chain)} size="sm" />
           <span>{chainLabel(withdrawal.chain)} · {shortAddress(withdrawal.destination)}</span>
           <span className="sr-only">Full destination: {withdrawal.destination}.</span>
@@ -137,9 +146,16 @@ export function WalletPanel({
   readWithdrawal,
   notify,
   maxWithdrawal,
+  addresses,
+  visible,
 }: Props) {
   const [chain, setChain] = useState<WithdrawalChain>('robinhood')
+  const symbol = chainTicker(chain)
+  const chainMax = chain === 'robinhood' ? maxWithdrawal : undefined
   const [amount, setAmount] = useState('')
+  const [denomination, setDenomination] = useState<'native' | 'USDT'>('native')
+  const [stableInput, setStableInput] = useState('')
+  const [priceExpiry, setPriceExpiry] = useState<number>()
   const [destination, setDestination] = useState('')
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState('')
@@ -148,6 +164,24 @@ export function WalletPanel({
   const [active, setActive] = useState<Withdrawal | null>(null)
   const [statusError, setStatusError] = useState('')
   const [showForm, setShowForm] = useState(true)
+  const prices = useWithdrawalPrices(chain, visible)
+  const balances = useDeskBalances(addresses, visible)
+  const walletWei = decimalWei(balances?.[chain]?.native ?? '')
+  const amountWei = decimalWei(amount)
+  const gas = useGasEstimate(chain, visible ? addresses[chain] : undefined, destination.trim(), amountWei)
+  function totals(value: bigint | undefined) {
+    if (value === undefined) return 'Unavailable'
+    const native = formatEther(value) + ' ' + symbol
+    if (!prices) return native
+    const eth = nativeIsEth(chain) ? native : '≈' + equivalent(value, prices.native, prices.ether, 8) + ' ETH'
+    return eth + ' · ≈' + equivalent(value, prices.native, prices.tether, 2) + ' USDT'
+  }
+  function clearAmount() {
+    setAmount('')
+    setStableInput('')
+    setPriceExpiry(undefined)
+    setDenomination('native')
+  }
   const activeId = active?.id
   const amountRef = useRef<HTMLInputElement>(null)
   const destinationRef = useRef<HTMLInputElement>(null)
@@ -192,7 +226,7 @@ export function WalletPanel({
     if (next === chain) return
     if (!withdrawalNetworks.some(option => option.value === next && option.supported)) return
     setChain(next)
-    setAmount('')
+    clearAmount()
     setDestination('')
     setFieldErrors({})
     setFormError('')
@@ -200,8 +234,24 @@ export function WalletPanel({
   }
 
   function updateAmount(value: string) {
+    setDenomination('native')
+    setStableInput('')
     setAmount(value)
     if (fieldErrors.amount) setFieldErrors(previous => ({ ...previous, amount: undefined }))
+  }
+
+  function updateStableAmount(value: string) {
+    setDenomination('USDT')
+    setStableInput(value)
+    const converted = decimalWei(value)
+    setAmount(converted !== undefined && prices ? formatEther(convertWei(converted, prices.tether, prices.native)) : '')
+    setPriceExpiry(prices?.expires)
+    setFieldErrors(previous => ({ ...previous, amount: undefined }))
+  }
+
+  function validateAmount() {
+    if (denomination === 'USDT' && (!priceExpiry || Date.now() >= priceExpiry)) return 'Refresh the USDT amount using the current rate.'
+    return amountError(amount, chainMax, symbol)
   }
 
   function updateDestination(value: string) {
@@ -211,7 +261,7 @@ export function WalletPanel({
 
   function blurAmount() {
     if (!amount.trim()) return
-    const error = amountError(amount, maxWithdrawal)
+    const error = validateAmount()
     setFieldErrors(previous => ({ ...previous, amount: error ?? undefined }))
   }
 
@@ -227,7 +277,7 @@ export function WalletPanel({
     if (submitting) return
     const destinationValue = normalizeDestination(destination)
     const nextErrors = {
-      amount: amountError(amount, maxWithdrawal) ?? undefined,
+      amount: validateAmount() ?? undefined,
       destination: destinationValue.error ?? undefined,
     }
     setFieldErrors(nextErrors)
@@ -247,7 +297,7 @@ export function WalletPanel({
       })
       setActive(created)
       setShowForm(false)
-      setAmount('')
+      clearAmount()
       setDestination('')
       setFieldErrors({})
       setFormError('')
@@ -265,7 +315,7 @@ export function WalletPanel({
     setActive(null)
     setStatusError('')
     setShowForm(true)
-    setAmount('')
+    clearAmount()
     setDestination('')
     setFieldErrors({})
     setFormError('')
@@ -277,38 +327,37 @@ export function WalletPanel({
       <form className="withdrawal-form" onSubmit={submit} aria-busy={submitting}>
         <fieldset className="withdrawal-fields" disabled={submitting}>
           <legend className="sr-only">Withdrawal form</legend>
-          <p className="tool-note">The desk withdrawal authority signs this transaction. No wallet signature is required.</p>
-          <NativeSelect
-            label="Withdrawal network"
-            icon={<CoinIcon image={chainImage(chain)} symbol={chainTicker(chain)} name={chainLabel(chain)} size="sm" />}
-            description="Choose the network for this withdrawal. The desk wallet and available balance are shown for the selected network."
-            value={chain}
-            disabled={submitting}
-            onChange={event => changeChain(event.target.value as WithdrawalChain)}
-            hint="Robinhood and Ethereum are available for withdrawal. Other networks are listed but not supported yet."
-          >
-            {withdrawalNetworks.map(option => (
-              <option key={option.value} value={option.value} disabled={!option.supported}>
-                {option.label}
-              </option>
-            ))}
-          </NativeSelect>
+          <Menubar.Root className="withdrawal-networks" aria-label="Select network">
+            <Menubar.Menu>
+              <Menubar.Trigger className="desk-network-name" disabled={submitting}>
+                <CoinIcon image={chainImage(chain)} symbol={symbol} name={chainLabel(chain)} size="sm"/>
+                <span>{chainLabel(chain)}</span><ChevronDown aria-hidden="true"/>
+              </Menubar.Trigger>
+              <Menubar.Portal><Menubar.Content className="chain-menu withdrawal-network-menu" align="start" sideOffset={5}>
+                {withdrawalNetworks.map(option => <Menubar.Item key={option.value} className="chain-menu-item"
+                  disabled={!option.supported} onSelect={() => changeChain(option.value)}>
+                  <CoinIcon image={chainImage(option.value)} symbol={chainTicker(option.value)} name={option.label} size="sm"/>
+                  {option.label}
+                </Menubar.Item>)}
+              </Menubar.Content></Menubar.Portal>
+            </Menubar.Menu>
+          </Menubar.Root>
+          <small className="withdrawal-equivalent">Available <strong>{totals(walletWei)}</strong></small>
           <div className="withdrawal-fields-grid">
             <div className="withdrawal-field">
               <Label>
-                <span className="label-text" id="withdrawal-amount-label">Amount (ETH)</span>
+                <span className="label-text" id="withdrawal-amount-label">Amount ({symbol})</span>
                 <Input ref={amountRef} name="amount" type="text" inputMode="decimal" autoComplete="off"
                   spellCheck={false} value={amount} disabled={submitting}
                   onChange={event => updateAmount(event.target.value)} onBlur={blurAmount}
                   placeholder="0.0"
                   aria-invalid={!!fieldErrors.amount}
-                  aria-describedby={fieldErrors.amount ? 'withdrawal-amount-error' : 'withdrawal-amount-help'} />
+                  aria-describedby={fieldErrors.amount ? 'withdrawal-amount-error' : undefined} />
               </Label>
               <div className="withdrawal-field-row">
-                {maxWithdrawal && (
-                  <Button type="button" onClick={() => setAmount(maxWithdrawal)} disabled={submitting}>Max</Button>
+                {chainMax && (
+                  <Button type="button" onClick={() => updateAmount(chainMax)} disabled={submitting}>Max</Button>
                 )}
-                <span className="form-notice" id="withdrawal-amount-help">Decimal ETH, up to 18 places.</span>
               </div>
               {fieldErrors.amount && (
                 <span className="form-error" id="withdrawal-amount-error" role="alert">{fieldErrors.amount}</span>
@@ -322,16 +371,23 @@ export function WalletPanel({
                   onChange={event => updateDestination(event.target.value)} onBlur={blurDestination}
                   placeholder="0x…"
                   aria-invalid={!!fieldErrors.destination}
-                  aria-describedby={fieldErrors.destination ? 'withdrawal-destination-error' : 'withdrawal-destination-help'} />
+                  aria-describedby={fieldErrors.destination ? 'withdrawal-destination-error' : undefined} />
               </Label>
-              <div className="withdrawal-field-row">
-                <span className="form-notice" id="withdrawal-destination-help">EVM address for the selected chain.</span>
-              </div>
               {fieldErrors.destination && (
                 <span className="form-error" id="withdrawal-destination-error" role="alert">{fieldErrors.destination}</span>
               )}
             </div>
           </div>
+          <Label className="withdrawal-usdt">
+            <span className="label-text">Amount (USDT equivalent)</span>
+            <Input name="amount-usdt" inputMode="decimal" disabled={submitting || !prices}
+              value={denomination === 'USDT' ? stableInput : amountWei !== undefined && prices
+                ? formatEther(convertWei(amountWei, prices.native, prices.tether)) : ''}
+              placeholder={prices ? '0.0' : 'Rate unavailable'}
+              onChange={event => updateStableAmount(event.target.value)} onBlur={blurAmount}/>
+          </Label>
+          <small className="withdrawal-equivalent">Withdrawal <strong>{totals(amountWei)}</strong></small>
+          <small className="withdrawal-equivalent withdrawal-gas">Estimated maximum gas <strong>{totals(gas)}</strong></small>
           {formError && (
             <div className="form-error form-error-summary" role="alert" tabIndex={-1} ref={formErrorRef}>{formError}</div>
           )}

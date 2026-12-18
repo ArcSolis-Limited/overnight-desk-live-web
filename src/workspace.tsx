@@ -4,11 +4,12 @@ import { CoinIcon } from './terminal-controls'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 
-export type Pool = { name: string; pool: string; price: number; marketCap?: number | null; symbol?: string; image?: string; liquidity: number; buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string }
+import type { Pool, Trade } from './market-data'
+export type { Pool, Trade } from './market-data'
+
 export type Position = { name: string; pool?: string; spent: string; openedAt: string }
 export type Pending = { side: string; hash: string; label: string; pool?: string; created: number }
-export type Trade = { id: string; at: string; side: 'buy' | 'sell'; hash: string; amount: number | null; usd: number | null; tokenPrice?: number | null; maker: string | null }
-export type TradeData = Record<string, { trades: Trade[]; checkedAt: string }>
+export type TradeData = Record<string, { trades: Trade[]; checkedAt: string; baseToken?: string }>
 export type Activity = { id: number; at: string; text: string }
 
 export const explorer = 'https://robinhoodchain.blockscout.com'
@@ -165,25 +166,24 @@ export function ExecutionTicket({ pool, position, mode, wallet, notify, chain, m
   </ResizableCard>
 }
 
-export function TradePanel({ marketOnly, pool, pools, market, position, pending, activity, mode, wallet, chain, measure, onSelectPool }: {
-  marketOnly?: boolean; pool?: Pool; pools?: Pool[]; market?: { trades: Trade[]; checkedAt: string }; position: Position | null;
+export function TradePanel({ marketOnly, pool, pools, market, positions, pending, activity, mode, wallet, chain, measure, onSelectPool }: {
+  marketOnly?: boolean; pool?: Pool; pools?: Pool[]; market?: { trades: Trade[]; checkedAt: string }; positions: Position[];
   pending?: Pending | null; activity: Activity[]; mode: 'shadow' | 'live' | 'unavailable'; wallet?: string; chain: Chain; measure: Measure
   onSelectPool?: (pool: string) => void
 }) {
   const [tab, setTab] = useState<'trades' | 'positions' | 'orders' | 'activity' | 'pools'>('pools')
   const [filter, setFilter] = useState<'all' | 'buy' | 'sell' | 'mine'>('all')
   const multiplier = capMultiplier(pool)
-  const trades = (market?.trades ?? []).filter(trade => filter === 'all' || filter === trade.side ||
+  const trades = (market?.trades ?? []).filter(trade => filter === 'all' || (filter === 'mine' && !wallet) || filter === trade.side ||
     (filter === 'mine' && wallet && trade.maker?.toLowerCase() === wallet.toLowerCase()))
-  const positionPool = position ? pools?.find(item => item.pool === position.pool) : undefined
   return <ResizableCard resizeId="trades" className="panel trade-panel" id="activity">
     <div className="trade-panel-head">
       <div className="trade-tabs" aria-label="Trade panel view">
-        {(['trades', 'positions', 'orders', 'activity', 'pools'] as const).filter(value => !marketOnly || value === 'trades' || value === 'pools').map(value =>
+        {(marketOnly ? ['trades', 'pools'] as const : ['trades', 'positions', 'orders', 'pools', 'activity'] as const).map(value =>
           <Button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</Button>)}
       </div>
       {tab === 'trades' && <div className="trade-filters" aria-label="Trade filter">
-        {(['all', 'buy', 'sell', 'mine'] as const).map(value =>
+        {(['all', 'buy', 'sell', ...(wallet ? ['mine'] as const : [])] as const).map(value =>
           <Button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</Button>)}
       </div>}
     </div>
@@ -200,16 +200,19 @@ export function TradePanel({ marketOnly, pool, pools, market, position, pending,
         <TableCell>{chain.explorer ? <a href={chain.explorer + '/tx/' + trade.hash} target="_blank" rel="noreferrer">View ↗</a> : short(trade.hash)}</TableCell></TableRow>
       })}</TableBody>
     </Table></div> : <p className="empty">{market ? 'No trades match this view.' : 'Waiting for the selected pool\'s market trades.'}</p>)}
-    {tab === 'positions' && (position ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
-      <TableBody><TableRow><TableHead scope="row"><span className="position-cell">
-        <CoinIcon image={positionPool?.image} symbol={positionPool?.symbol} name={position.name} size="sm" />
-        {position.name}
-      </span></TableHead><TableCell>{time(position.openedAt)}</TableCell><TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow></TableBody></Table></div> :
-      <p className="empty">No open position for {pool?.name ?? 'this pool'}.</p>)}
-    {tab === 'orders' && (pending ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Submitted</TableHead><TableHead>Side</TableHead><TableHead>Type</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
-      <TableBody><TableRow><TableCell>{time(new Date(pending.created).toISOString())}</TableCell><TableCell>{pending.side}</TableCell><TableCell>{pending.label}</TableCell>
-        <TableCell><a href={explorer + '/tx/' + pending.hash} target="_blank" rel="noreferrer">View pending ↗</a></TableCell></TableRow></TableBody></Table></div> :
-      <p className="empty">No pending worker orders for {pool?.name ?? 'this pool'}.</p>)}
+    {tab === 'positions' && (positions.length ? <div className="trade-scroll table-wrap"><Table>
+      <TableHeader><TableRow><TableHead>Pool</TableHead><TableHead>Opened</TableHead><TableHead>Invested</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader>
+      <TableBody>{positions.map(position => {
+        const positionPool = pools?.find(item => item.pool === position.pool)
+        return <TableRow key={position.pool ?? position.name}><TableHead scope="row"><span className="position-cell">
+          <CoinIcon image={positionPool?.image} symbol={positionPool?.symbol} name={position.name} size="sm"/>
+          {position.name}</span></TableHead><TableCell>{time(position.openedAt)}</TableCell>
+          <TableCell>{position.spent} ETH eq.</TableCell><TableCell>{mode}</TableCell></TableRow>
+      })}</TableBody></Table></div> : <p className="empty">No open positions on {chain.label}.</p>)}
+    {tab === 'orders' && (pending ? <div className="table-wrap"><Table><TableHeader><TableRow><TableHead>Submitted</TableHead><TableHead>Pool</TableHead><TableHead>Side</TableHead><TableHead>Type</TableHead><TableHead>Transaction</TableHead></TableRow></TableHeader>
+      <TableBody><TableRow><TableCell>{time(new Date(pending.created).toISOString())}</TableCell><TableCell>{pools?.find(pool => pool.pool === pending.pool)?.name ?? (pending.pool ? short(pending.pool) : '—')}</TableCell><TableCell>{pending.side}</TableCell><TableCell>{pending.label}</TableCell>
+        <TableCell>{chain.explorer && pending.hash ? <a href={chain.explorer + '/tx/' + pending.hash} target="_blank" rel="noreferrer">View pending ↗</a> : '—'}</TableCell></TableRow></TableBody></Table></div> :
+      <p className="empty">No pending orders on {chain.label}.</p>)}
     {tab === 'activity' && (activity.length ? <ol className="activity trade-scroll">{activity.map(event => {
       const hash = event.text.match(/https:\/\/robinhoodchain\.blockscout\.com\/tx\/(0x[a-fA-F0-9]{64})/)?.[1]
       return <li key={event.id}><time dateTime={event.at}>{time(event.at)}</time><div>

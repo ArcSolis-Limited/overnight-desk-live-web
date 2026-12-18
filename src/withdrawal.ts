@@ -1,4 +1,5 @@
 import { getAddress } from 'viem'
+import { chainTicker } from './markets'
 
 export type WithdrawalChain = 'arc' | 'base' | 'bsc' | 'eth' | 'elysium' | 'robinhood'
 
@@ -31,9 +32,9 @@ export type WithdrawalNetwork = {
 }
 
 export const withdrawalNetworks: readonly WithdrawalNetwork[] = [
-  { value: 'arc', label: 'Arc', supported: false, explorer: 'https://explorer.arc.io', explorerName: 'Arcscan' },
-  { value: 'base', label: 'Base', supported: false, explorer: 'https://basescan.org', explorerName: 'Basescan' },
-  { value: 'bsc', label: 'BNB', supported: false, explorer: 'https://bscscan.com', explorerName: 'Bscscan' },
+  { value: 'arc', label: 'Arc', supported: true, explorer: 'https://explorer.arc.io', explorerName: 'Arcscan' },
+  { value: 'base', label: 'Base', supported: true, explorer: 'https://basescan.org', explorerName: 'Basescan' },
+  { value: 'bsc', label: 'BNB', supported: true, explorer: 'https://bscscan.com', explorerName: 'Bscscan' },
   { value: 'eth', label: 'Ethereum', supported: true, explorer: 'https://etherscan.io', explorerName: 'Etherscan' },
   { value: 'elysium', label: 'Elysium', supported: true, explorer: 'https://elyscan.live', explorerName: 'Elysium Scan' },
   { value: 'robinhood', label: 'Robinhood', supported: true, explorer: 'https://robinhoodchain.blockscout.com', explorerName: 'Blockscout' },
@@ -84,7 +85,7 @@ export const withdrawalMutation = `mutation RequestWithdrawal($withdrawal: Withd
   }
 }`
 
-const AMOUNT_PATTERN = /^\d+(\.\d{1,18})?$/
+const AMOUNT_PATTERN = /^(0|[1-9]\d{0,17})(\.\d{1,18})?$/
 
 function decimalParts(value: string): { whole: bigint; fraction: string } | null {
   if (!AMOUNT_PATTERN.test(value)) return null
@@ -101,15 +102,15 @@ export function compareAmounts(left: string, right: string): number {
   return leftWei < rightWei ? -1 : leftWei > rightWei ? 1 : 0
 }
 
-export function amountError(value: string, max?: string): string | null {
+export function amountError(value: string, max?: string, symbol = 'ETH'): string | null {
   const trimmed = value.trim()
   if (!trimmed) return 'Enter an amount.'
-  if (!AMOUNT_PATTERN.test(trimmed)) return 'Enter a decimal amount with up to 18 places, for example 0.05.'
+  if (!AMOUNT_PATTERN.test(trimmed)) return 'Enter a decimal amount without leading zeros, for example 0.001.'
   if (compareAmounts(trimmed, '0') <= 0) return 'Enter an amount greater than zero.'
   if (max) {
     const maxValue = max.trim()
     if (AMOUNT_PATTERN.test(maxValue) && compareAmounts(trimmed, maxValue) > 0) {
-      return `Maximum withdrawal is ${maxValue} ETH.`
+      return `Maximum withdrawal is ${maxValue} ${symbol}.`
     }
   }
   return null
@@ -160,11 +161,13 @@ export function explorerFor(value: string): { url: string; name: string } {
   }
 }
 
-export function withdrawalEnum(value: WithdrawalChain): 'ROBINHOOD' | 'ETHEREUM' | 'ELYSIUM' {
-  if (value === 'robinhood') return 'ROBINHOOD'
-  if (value === 'eth') return 'ETHEREUM'
-  if (value === 'elysium') return 'ELYSIUM'
-  throw new Error('Withdrawals are not supported on this network yet.')
+const withdrawalEnumValues = {
+  robinhood: 'ROBINHOOD', eth: 'ETHEREUM', elysium: 'ELYSIUM',
+  arc: 'ARC', base: 'BASE', bsc: 'BSC',
+} as const satisfies Record<WithdrawalChain, string>
+
+export function withdrawalEnum(value: WithdrawalChain) {
+  return withdrawalEnumValues[value]
 }
 
 export function txUrl(chain: string, txHash: string): string | null {
@@ -201,7 +204,7 @@ export function isActive(value: string): boolean {
 }
 
 export function formatAmount(withdrawal: Withdrawal): string {
-  return withdrawal.amount ? withdrawal.amount + ' ETH' : 'Unknown amount'
+  return withdrawal.amount ? `${withdrawal.amount} ${chainTicker(normalizeChain(withdrawal.chain))}` : 'Unknown amount'
 }
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })

@@ -42,6 +42,9 @@ Resources:
           ELYSIUM
         }
         type RiskSettings {
+          ticketCap: String
+          dailyLoss: String
+          feeCap: String
           sizeBps: Int
           liquidityUsd: Int!
           takeProfitBps: Int!
@@ -49,6 +52,9 @@ Resources:
           revision: String!
         }
         input RiskUpdate {
+          ticketCap: String
+          dailyLoss: String
+          feeCap: String
           sizeBps: Int
           liquidityUsd: Int!
           takeProfitBps: Int!
@@ -237,13 +243,16 @@ Resources:
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision, ticketCap, dailyLoss, feeCap } = ctx.args.settings;
           if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
               liquidityUsd < 0 || liquidityUsd > 1000000000 ||
               takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
             util.error('Risk values out of range', 'ValidationError');
           }
-          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const decimal = value => value == null || (util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', value) && util.matches('.*[1-9].*', value));
+          if (!decimal(ticketCap) || !decimal(dailyLoss) || !decimal(feeCap)) util.error("Invalid execution limits", "ValidationError");
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused,
+            ticketCap: ticketCap == null ? null : ticketCap, dailyLoss: dailyLoss == null ? null : dailyLoss, feeCap: feeCap == null ? null : feeCap };
           const nextRevision = util.autoId();
           ctx.stash.result = { ...settings, revision: nextRevision };
           return {
@@ -312,13 +321,16 @@ Resources:
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision, ticketCap, dailyLoss, feeCap } = ctx.args.settings;
           if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
               liquidityUsd < 0 || liquidityUsd > 1000000000 ||
               takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
             util.error('Risk values out of range', 'ValidationError');
           }
-          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const decimal = value => value == null || (util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', value) && util.matches('.*[1-9].*', value));
+          if (!decimal(ticketCap) || !decimal(dailyLoss) || !decimal(feeCap)) util.error("Invalid execution limits", "ValidationError");
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused,
+            ticketCap: ticketCap == null ? null : ticketCap, dailyLoss: dailyLoss == null ? null : dailyLoss, feeCap: feeCap == null ? null : feeCap };
           const nextRevision = util.autoId();
           ctx.stash.result = { ...settings, revision: nextRevision };
           return {

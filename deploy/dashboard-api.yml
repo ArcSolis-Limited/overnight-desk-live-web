@@ -1,5 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: AppSync API for Overnight Desk Live
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 Parameters:
   OperatorPoolId:
     Type: String
@@ -36,8 +39,14 @@ Resources:
           ROBINHOOD
           ETHEREUM
           ELYSIUM
+          ARC
+          BASE
+          BSC
         }
         type RiskSettings {
+          ticketCap: String
+          dailyLoss: String
+          feeCap: String
           sizeBps: Int
           liquidityUsd: Int!
           takeProfitBps: Int!
@@ -45,6 +54,9 @@ Resources:
           revision: String!
         }
         input RiskUpdate {
+          ticketCap: String
+          dailyLoss: String
+          feeCap: String
           sizeBps: Int
           liquidityUsd: Int!
           takeProfitBps: Int!
@@ -233,13 +245,16 @@ Resources:
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision, ticketCap, dailyLoss, feeCap } = ctx.args.settings;
           if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
               liquidityUsd < 0 || liquidityUsd > 1000000000 ||
               takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
             util.error('Risk values out of range', 'ValidationError');
           }
-          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const decimal = value => value == null || (util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', value) && util.matches('.*[1-9].*', value));
+          if (!decimal(ticketCap) || !decimal(dailyLoss) || !decimal(feeCap)) util.error("Invalid execution limits", "ValidationError");
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused,
+            ticketCap: ticketCap == null ? null : ticketCap, dailyLoss: dailyLoss == null ? null : dailyLoss, feeCap: feeCap == null ? null : feeCap };
           const nextRevision = util.autoId();
           ctx.stash.result = { ...settings, revision: nextRevision };
           return {
@@ -308,13 +323,16 @@ Resources:
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision } = ctx.args.settings;
+          const { sizeBps, liquidityUsd, takeProfitBps, paused, revision, ticketCap, dailyLoss, feeCap } = ctx.args.settings;
           if ((sizeBps != null && (sizeBps < 1 || sizeBps > 10000)) ||
               liquidityUsd < 0 || liquidityUsd > 1000000000 ||
               takeProfitBps < 1 || takeProfitBps > 1000000 || revision.length > 36) {
             util.error('Risk values out of range', 'ValidationError');
           }
-          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused };
+          const decimal = value => value == null || (util.matches('^[0-9]{1,18}([.][0-9]{1,18})?$', value) && util.matches('.*[1-9].*', value));
+          if (!decimal(ticketCap) || !decimal(dailyLoss) || !decimal(feeCap)) util.error("Invalid execution limits", "ValidationError");
+          const settings = { sizeBps: sizeBps == null ? null : sizeBps, liquidityUsd, takeProfitBps, paused,
+            ticketCap: ticketCap == null ? null : ticketCap, dailyLoss: dailyLoss == null ? null : dailyLoss, feeCap: feeCap == null ? null : feeCap };
           const nextRevision = util.autoId();
           ctx.stash.result = { ...settings, revision: nextRevision };
           return {
@@ -343,26 +361,12 @@ Resources:
       Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
       Code: |
         import { util } from '@aws-appsync/utils';
-        function publicItem(item) {
-          function text(item, name) { return item[name] ? item[name].S : ''; }
-          return {
-            id: item.id.S,
-            chain: item.chain.S,
-            amount: item.amount.S,
-            destination: item.destination.S,
-            status: item.status.S,
-            requestedAt: text(item, 'requestedAt'),
-            updatedAt: text(item, 'updatedAt'),
-            txHash: item.txHash ? item.txHash.S : undefined,
-            error: item.error ? item.error.S : undefined,
-          };
-        }
         export function request(ctx) {
           return { operation: 'GetItem', key: util.dynamodb.toMapValues({ id: ctx.args.id }), consistentRead: true };
         }
         export function response(ctx) {
           if (ctx.error) util.error('Withdrawal status unavailable');
-          return ctx.result ? publicItem(ctx.result) : null;
+          return ctx.result ?? null;
         }
   ListWithdrawals:
     Type: AWS::AppSync::Resolver
@@ -376,31 +380,23 @@ Resources:
       Runtime: { Name: APPSYNC_JS, RuntimeVersion: '1.0.0' }
       Code: |
         import { util } from '@aws-appsync/utils';
-        function publicItem(item) {
-          function text(item, name) { return item[name] ? item[name].S : ''; }
-          return {
-            id: item.id.S,
-            chain: item.chain.S,
-            amount: item.amount.S,
-            destination: item.destination.S,
-            status: item.status.S,
-            requestedAt: text(item, 'requestedAt'),
-            updatedAt: text(item, 'updatedAt'),
-            txHash: item.txHash ? item.txHash.S : undefined,
-            error: item.error ? item.error.S : undefined,
-          };
-        }
         export function request(ctx) {
           const limit = ctx.args.limit !== undefined ? ctx.args.limit : 20;
           return { operation: 'Scan', limit: Math.min(Math.max(limit, 1), 50) };
         }
         export function response(ctx) {
           if (ctx.error) util.error('Withdrawal history unavailable');
-          const items = ctx.result && ctx.result.items ? ctx.result.items : [];
-          return items.map(publicItem);
+          return ctx.result?.items ?? [];
         }
   RequestWithdrawal:
     Type: AWS::AppSync::Resolver
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Queue operator withdrawals for the separate withdrawal authority.
+        must:
+          - Keep the shared-wallet mutation restricted to Cognito SuperUsers.
+          - Queue only networks served by a production withdrawal authority.
+          - The authority validates, signs, and broadcasts each request.
     DependsOn: DeskSchema
     Properties:
       ApiId: !GetAtt DeskApi.ApiId
@@ -412,10 +408,32 @@ Resources:
       Code: |
         import { util } from '@aws-appsync/utils';
         export function request(ctx) {
-          return util.unauthorized();
+          const { chain, amount, destination } = ctx.args.withdrawal;
+          if (!util.matches('^(0|[1-9][0-9]{0,17})([.][0-9]{1,18})?$', amount) ||
+              !util.matches('.*[1-9].*', amount)) {
+            util.error('Enter a positive decimal amount without leading zeros, for example 0.001.', 'ValidationError');
+          }
+          if (!util.matches('^0x[0-9a-fA-F]{40}$', destination) ||
+              destination === '0x0000000000000000000000000000000000000000') {
+            util.error('Enter a valid withdrawal destination.', 'ValidationError');
+          }
+          const id = 'withdrawal-' + util.autoId();
+          const now = util.time.nowISO8601();
+          const item = {
+            chain, amount, destination, status: 'pending', requestedAt: now,
+            updatedAt: now, attempts: 0,
+          };
+          ctx.stash.withdrawal = { id, ...item };
+          return {
+            operation: 'PutItem',
+            key: util.dynamodb.toMapValues({ id }),
+            attributeValues: util.dynamodb.toMapValues(item),
+            condition: { expression: 'attribute_not_exists(id)' },
+          };
         }
-        export function response() {
-          return null;
+        export function response(ctx) {
+          if (ctx.error) util.error('Could not create withdrawal request.', 'WithdrawalWriteFailed');
+          return ctx.stash.withdrawal;
         }
 
 Outputs:

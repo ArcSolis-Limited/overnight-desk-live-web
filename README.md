@@ -23,3 +23,18 @@ The centered network menubar selects Arc, Base, BNB, Ethereum, Elysium, or Robin
 Market cap is the default across the chart, execution ticket and trade tape. Where available, historical market cap is estimated using the reported current circulating market cap divided by current token price. Missing market cap is displayed as unavailable. Switching the chart control updates the same display preference in each panel.
 
 The bell controls in-app toasts for confirmed worker fills, delayed on-chain transactions, execution halts and reconciliation requests, saved risk or preset settings, and prepared order drafts. Telegram delivery is managed separately by the worker.
+### Balance and fee display
+
+The portfolio lists actual ETH and USDT holdings by network. A dash indicates an unavailable
+balance. The withdrawal ticket keeps transfers in the selected network's native asset and
+uses current prices to display ETH and USDT equivalents. The USDT field converts to the
+native asset for submission.
+
+Set the public build variable `VITE_DESK_WITHDRAWAL_ADDRESSES` to a JSON object keyed by
+the Desk network slugs and populated with the corresponding withdrawal authority's public
+addresses. The frontend does not use a trading worker's address to quote another signer's withdrawal.
+Provide public RPC overrides for Arc and Elysium with `VITE_DESK_ARC_PUBLIC_RPC` and
+`VITE_DESK_ELYSIUM_PUBLIC_RPC`, respectively. Configure supported USDT contracts for the enabled
+networks with `VITE_DESK_ARC_USDT`, `VITE_DESK_BASE_USDT`, `VITE_DESK_BSC_USDT`,
+`VITE_DESK_ELYSIUM_USDT` and `VITE_DESK_ROBINHOOD_USDT`. Ethereum uses the published
+Tether contract. These variables are embedded in the browser bundle.
