@@ -18,11 +18,37 @@ export type Pool = {
   name: string; pool: string; price: number; liquidity: number; symbol?: string; image?: string
   marketCap?: number | null; fdv?: number | null; volumes?: Volumes; transactions?: Transactions
   baseToken?: Token; quoteToken?: Token; dex?: string; url?: string; labels?: string[]
-  buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string
+  buys?: number; sells?: number; stage?: string; feeBps?: number; tickSpacing?: number; createdAt?: string; age?: number
   provider?: Provider
 }
 export type CandleResolution = 1 | 5
 export type ChartInterval = 1 | 5 | 15 | 30 | 60
+
+export function recentPools(rows: Pool[]) {
+  return [...rows].sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
+}
+
+export function mergeWorkerPools(discovered: Pool[], workerRows: Pool[], marketAt?: string | null) {
+  const observed = Date.parse(marketAt ?? '')
+  const rows = new Map<string, Pool>()
+  for (const row of workerRows) {
+    if (row.stage === 'Manual route' || !isPoolAddress(row.pool)) continue
+    const pool = row.pool.toLowerCase()
+    const age = row.age
+    const createdAt = row.createdAt ?? (age !== undefined && Number.isFinite(age) && age > 0 && Number.isFinite(observed) && observed - age * 1000 > 0
+      ? new Date(observed - age * 1000).toISOString() : undefined)
+    rows.set(pool, { ...row, pool, createdAt })
+  }
+  for (const row of discovered) {
+    const worker = rows.get(row.pool)
+    rows.set(row.pool, worker ? {
+      ...worker, ...row, createdAt: row.createdAt ?? worker.createdAt,
+      stage: worker.stage, feeBps: worker.feeBps ?? row.feeBps, tickSpacing: worker.tickSpacing ?? row.tickSpacing,
+    } : row)
+  }
+  return recentPools([...rows.values()])
+}
+
 export type Candle = [number, number, number, number, number, number]
 export const candleHistoryLimit = 2048
 
@@ -224,25 +250,50 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
     const accept = (rows: Pool[]) => network === 'robinhood' ? rows.filter(row => row.pool !== manualRobinhoodPool) : rows
     const readDex = (path: string) => dex<DexPair[] | DexResponse>(path, { group: 'pairs', ttl: ttl.discovery, signal })
       .then(({ body }) => accept(dexPools(Array.isArray(body) ? body : pairs(body), id)))
-    let rows = await attempt(network, 'DEX Screener', 'token pairs', signal, issues,
-      () => readDex('/token-pairs/v1/' + id + '/' + seed))
-    if (!rows?.length && !issues.length) rows = await attempt(network, 'DEX Screener', 'pair search', signal, issues,
+    const wantsRecent = network === 'eth' || network === 'robinhood'
+    const geckoDiscovery = async (endpoint: string) => attempt(network, 'GeckoTerminal', endpoint, signal, issues, async () =>
+      accept(geckoPools((await gecko<GeckoPools>(geckoId + '/' + endpoint + '?include=base_token,quote_token',
+        { group: 'markets', ttl: ttl.discovery, signal })).body, geckoId)))
+
+    const [primary, newPools] = await Promise.all([
+      attempt(network, 'DEX Screener', 'token pairs', signal, issues,
+        () => readDex('/token-pairs/v1/' + id + '/' + seed)),
+      wantsRecent ? geckoDiscovery('new_pools') : Promise.resolve(undefined),
+    ])
+    let rows = primary
+    if (!rows?.length && !issues.some(issue => issue.provider === 'DEX Screener')) rows = await attempt(network, 'DEX Screener', 'pair search', signal, issues,
       () => readDex('/latest/dex/search?q=' + seed))
-    if (!rows?.length) {
-      const endpoints = network === 'eth' ? ['new_pools', 'pools'] : network === 'robinhood' ? ['new_pools'] : ['trending_pools']
-      for (const endpoint of endpoints) {
-        rows = await attempt(network, 'GeckoTerminal', endpoint, signal, issues, async () =>
-          accept(geckoPools((await gecko<GeckoPools>(geckoId + '/' + endpoint + '?include=base_token,quote_token',
-            { group: 'markets', ttl: ttl.discovery, signal })).body, geckoId)))
-        if (rows?.length) break
+    let recent = newPools ?? []
+    if (!rows?.length && !recent.length) {
+      recent = await geckoDiscovery(network === 'eth' ? 'pools' : wantsRecent ? 'new_pools' : 'trending_pools') ?? []
+    }
+
+    const byPool = new Map((rows ?? []).map(row => [row.pool, row]))
+    // The token-pairs endpoint returns a bounded list rather than a network-wide
+    // new-pool index. Look up newly indexed base tokens in the official batch
+    // token endpoint, and retain GeckoTerminal rows that Dex has not indexed yet.
+    const candidates = recentPools(recent).slice(0, 12)
+    const uncovered = candidates.filter(row => !byPool.has(row.pool))
+    const tokenAddresses = [...new Set(uncovered.flatMap(row => row.baseToken?.address ? [row.baseToken.address] : []))].sort()
+    if (tokenAddresses.length && !issues.some(issue => issue.provider === 'DEX Screener')) {
+      const enriched = await attempt(network, 'DEX Screener', 'new pool snapshots', signal, issues,
+        () => readDex('/tokens/v1/' + id + '/' + tokenAddresses.join(',')))
+      for (const row of enriched ?? []) {
+        if (uncovered.some(candidate => candidate.pool === row.pool)) byPool.set(row.pool, row)
       }
     }
-    const unique = [...new Map((rows ?? []).map(row => [row.pool, row])).values()]
-    if (network === 'eth' || network === 'robinhood') unique.sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0))
-    return { data: unique.slice(0, 12), issues }
+    for (const fresh of recent) {
+      const dexRow = byPool.get(fresh.pool)
+      // The base-token price and chart must describe the same asset.
+      byPool.set(fresh.pool, dexRow && dexRow.baseToken?.address === fresh.baseToken?.address
+        ? { ...dexRow, createdAt: dexRow.createdAt ?? fresh.createdAt, image: dexRow.image ?? fresh.image }
+        : fresh)
+    }
+    const unique = [...byPool.values()]
+    return { data: (wantsRecent ? recentPools(unique) : unique).slice(0, 12), issues }
   }
 
-  async function pair(network: MarketNetwork, address: string, signal?: AbortSignal): Promise<Result<Pool | undefined>> {
+  async function pair(network: MarketNetwork, address: string, signal?: AbortSignal, preferredBase?: string): Promise<Result<Pool | undefined>> {
     const issues: FeedIssue[] = []
     const pool = address.toLowerCase()
     if (!isPoolAddress(pool)) return { data: undefined, issues }
@@ -253,13 +304,14 @@ export function createMarketData({ fetcher, now = Date.now, sleep, jitter, onIss
       return { row: dexPools(data, id).find(row => row.pool === pool),
         image: webURL(data.find(row => row?.chainId === id && row.pairAddress?.toLowerCase() === pool)?.info?.imageUrl) }
     })
-    const geckoRow = dexRow?.row?.image ? undefined : await attempt(network, 'GeckoTerminal', 'pool lookup', signal, issues, async () =>
+    const primary = dexRow?.row && (!preferredBase || dexRow.row.baseToken?.address === preferredBase) ? dexRow.row : undefined
+    const geckoRow = primary?.image ? undefined : await attempt(network, 'GeckoTerminal', 'pool lookup', signal, issues, async () =>
       geckoPools((await gecko<GeckoPools>(geckoId + '/pools/' + pool + '?include=base_token,quote_token',
         { group: 'markets', ttl: ttl.pair, signal })).body, geckoId).find(row => row.pool === pool))
-    const row = dexRow?.row ?? geckoRow
+    const row = primary ?? (geckoRow && (!preferredBase || geckoRow.baseToken?.address === preferredBase) ? geckoRow : undefined)
     if (!row) return { data: undefined, issues }
     const matchingImage = geckoRow?.baseToken?.address === row.baseToken?.address ? geckoRow?.image : undefined
-    let image = row.image ?? matchingImage ?? dexRow?.image
+    let image = row.image ?? matchingImage ?? (!preferredBase || dexRow?.row?.baseToken?.address === row.baseToken?.address ? dexRow?.image : undefined)
     if (!image && row.baseToken) {
       const address = row.baseToken.address
       image = await attempt(network, 'DEX Screener', 'token images', signal, issues, async () => {

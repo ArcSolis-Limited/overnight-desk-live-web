@@ -32,12 +32,12 @@ export function useMarketDiscovery(network: MarketNetwork, revision: number) {
   return feeds[network]
 }
 
-export function useMarketPair(network: MarketNetwork, pool: string | undefined, revision: number) {
-  const key = pool ? network + ':' + pool : ''
+export function useMarketPair(network: MarketNetwork, pool: string | undefined, revision: number, preferredBase?: string) {
+  const key = pool ? [network, pool, preferredBase].join(':') : ''
   const [snapshot, setSnapshot] = useState<{ key: string; row?: Pool; issues: FeedIssue[]; failed: boolean }>()
   useFeedPoll(async signal => {
     if (!pool) return
-    const { data, issues } = await marketData.pair(network, pool, signal)
+    const { data, issues } = await marketData.pair(network, pool, signal, preferredBase)
     if (signal.aborted) return
     setSnapshot(previous => ({
       key, row: data ?? (previous?.key === key ? previous.row : undefined), issues, failed: !data,
