@@ -50,7 +50,9 @@ export function RiskPanel({ current, limits, shadow, applied, save, notify }: {
   const active = current && applied && (
     current.sizeBps === applied.sizeBps && current.liquidityUsd === applied.liquidityUsd &&
     current.takeProfitBps === applied.takeProfitBps && current.paused === applied.paused &&
-    current.ticketCap === applied.ticketCap && current.dailyLoss === applied.dailyLoss && current.feeCap === applied.feeCap
+    (current.ticketCap ?? null) === (applied.ticketCap ?? null) &&
+    (current.dailyLoss ?? null) === (applied.dailyLoss ?? null) &&
+    (current.feeCap ?? null) === (applied.feeCap ?? null)
   )
   return <ResizableCard resizeId="risk" className="panel desk-tool" id="risk">
     <div className="panel-head"><div><h2>Risk settings</h2><p>Changes apply to new entries. Open positions keep their original exit settings.</p></div>

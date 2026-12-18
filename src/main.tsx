@@ -83,7 +83,8 @@ async function graphqlRequest<T>(options: {
   return payload
 }
 const riskFields = 'sizeBps liquidityUsd takeProfitBps paused revision ticketCap dailyLoss feeCap'
-const statusQuery = 'query ChainStatus($key: String!, $riskKey: String!, $chainKey: String!) { getStatus(key: $key) getRisk(key: $riskKey) { ' + riskFields + ' } worker(chain: $chainKey) { enabled running updatedAt message } }'
+const statusQuery = 'query ChainStatus($key: String!, $chainKey: String!) { getStatus(key: $key) worker(chain: $chainKey) { enabled running updatedAt message } }'
+const riskQuery = 'query ChainRisk($riskKey: String!) { getRisk(key: $riskKey) { ' + riskFields + ' } }'
 const riskMutation = 'mutation SaveRisk($riskKey: String!, $settings: RiskUpdate!) { saveRisk(key: $riskKey, settings: $settings) { ' + riskFields + ' } }'
 const themeKey = 'overnight-theme'
 const authorityWallets = withdrawalWallets()
@@ -317,18 +318,31 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
-        const result = await graphqlRequest<{ getStatus: string | null; getRisk: Risk | null; worker: WorkerControl | null }>({
-          query: statusQuery, variables: { key: workerKey, riskKey: workerRiskKey, chainKey: workerKey }
+        const riskRequest = graphqlRequest<{ getRisk: Risk | null }>({
+          query: riskQuery, variables: { riskKey: workerRiskKey }
+        }).then(result => {
+          if (!stale) {
+            setRisk(result.data?.getRisk ?? null)
+            reportHealth('risk:' + workerKey, chain.label + ' risk settings', Boolean(result.data?.getRisk))
+          }
+        }).catch(() => {
+          if (!stale) {
+            setRisk(null)
+            reportHealth('risk:' + workerKey, chain.label + ' risk settings', false)
+          }
+        })
+        const result = await graphqlRequest<{ getStatus: string | null; worker: WorkerControl | null }>({
+          query: statusQuery, variables: { key: workerKey, chainKey: workerKey }
         })
         if (!('data' in result) || result.errors?.length) throw new Error('Unavailable')
         if (!stale) {
           setSnapshot({ chain: workerKey, data: result.data?.getStatus ? JSON.parse(result.data.getStatus) : null })
-          setRisk(result.data?.getRisk ?? null)
           setWorker(result.data?.worker ?? null)
           setWorkerError('')
           setError('')
           reportHealth('desk:' + workerKey, chain.label + ' desk connection', true)
         }
+        await riskRequest
       } catch {
         if (!stale) {
           setError('Couldn’t load the latest snapshot. Check the desk connection and try again.')
