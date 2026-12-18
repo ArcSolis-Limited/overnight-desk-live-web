@@ -48,10 +48,13 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
   const cacheLoaded = useRef(Boolean(cachedCandles?.length))
 
   useEffect(() => {
-    if (!cacheLoaded.current && cachedCandles?.length && widget.current) {
+    const w = widget.current
+    if (!cacheLoaded.current && cachedCandles?.length && w) {
       cacheLoaded.current = true
-      widget.current.resetCache()
-      widget.current.activeChart().resetData()
+      try {
+        w.resetCache?.()
+        w.activeChart?.()?.resetData?.()
+      } catch { /* widget may have been disposed */ }
     }
   }, [cachedCandles])
 
@@ -133,23 +136,29 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
         overrides: { 'paneProperties.backgroundType': 'solid',
           'paneProperties.background': theme === 'dark' ? '#15171a' : '#ffffff' } })
       widget.current.onChartReady(() => {
-        if (!cacheLoaded.current && cacheRef.current.candles?.length && widget.current) {
+        const w = widget.current
+        if (!w) return
+        if (!cacheLoaded.current && cacheRef.current.candles?.length) {
           cacheLoaded.current = true
-          widget.current.resetCache()
-          widget.current.activeChart().resetData()
+          try {
+            w.resetCache?.()
+            w.activeChart?.()?.resetData?.()
+          } catch { /* widget may have been disposed */ }
         }
-        widget.current?.activeChart().onIntervalChanged().subscribe(null, value => {
-          const parsed = Number(value)
-          if (parsed === 1 || parsed === 5 || parsed === 15 || parsed === 30 || parsed === 60) {
-            intervalRef.current = parsed
-            onIntervalRef.current(parsed)
-          }
-        })
-        widget.current?.subscribe('onAutoSaveNeeded', () => {
-          void widget.current?.save().then(state => {
-            try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Storage is optional. */ }
+        try {
+          w.activeChart?.()?.onIntervalChanged?.()?.subscribe?.(null, value => {
+            const parsed = Number(value)
+            if (parsed === 1 || parsed === 5 || parsed === 15 || parsed === 30 || parsed === 60) {
+              intervalRef.current = parsed
+              onIntervalRef.current(parsed)
+            }
           })
-        })
+          w.subscribe?.('onAutoSaveNeeded', () => {
+            void w.save?.()?.then(state => {
+              try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Storage is optional. */ }
+            })
+          })
+        } catch { /* widget methods may not be available */ }
       })
     }).catch(error => {
       if (!closed) console.warn('[chart]', error)
@@ -163,7 +172,12 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
   }, [network, pool, base, symbol, theme, measure, multiplier])
 
   useEffect(() => {
-    if (widget.current && interval !== intervalRef.current) widget.current.activeChart().setResolution(String(interval))
+    const w = widget.current
+    if (w && interval !== intervalRef.current) {
+      try {
+        w.activeChart?.()?.setResolution?.(String(interval))
+      } catch { /* widget may have been disposed */ }
+    }
     intervalRef.current = interval
   }, [interval])
   return <div ref={host} className="pool-chart tradingview-chart" aria-label={`${symbol} TradingView advanced chart`} />
