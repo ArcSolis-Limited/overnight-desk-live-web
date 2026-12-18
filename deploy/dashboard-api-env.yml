@@ -116,7 +116,7 @@ Resources:
       ServiceRoleArn: !GetAtt DeskReader.Arn
       DynamoDBConfig:
         AwsRegion: !Ref AWS::Region
-        TableName: ${StatusTableName}
+        TableName: !Sub '${StatusTableName}'
   DeskResolver:
     Type: AWS::AppSync::Resolver
     DependsOn: DeskSchema
@@ -193,7 +193,7 @@ Resources:
       ServiceRoleArn: !GetAtt RiskReaderWriter.Arn
       DynamoDBConfig:
         AwsRegion: !Ref AWS::Region
-        TableName: ${StatusTableName}
+        TableName: !Sub '${StatusTableName}'
   WithdrawalSource:
     Type: AWS::AppSync::DataSource
     Properties:
