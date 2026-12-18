@@ -14,13 +14,16 @@ declare global { interface Window { TradingView?: TradingViewGlobal } }
 let libraryPromise: Promise<void> | undefined
 function loadLibrary() {
   if (window.TradingView) return Promise.resolve()
-  libraryPromise ??= new Promise<void>((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = '/charting_library/charting_library.standalone.js'
-    script.onload = () => resolve()
-    script.onerror = () => { libraryPromise = undefined; reject(new Error('TradingView library failed to load')) }
-    document.head.appendChild(script)
-  })
+  // Reset promise if previous attempt failed
+  if (libraryPromise === undefined) {
+    libraryPromise = new Promise<void>((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = '/charting_library/charting_library.standalone.js'
+      script.onload = () => resolve()
+      script.onerror = () => { libraryPromise = undefined; reject(new Error('TradingView library failed to load')) }
+      document.head.appendChild(script)
+    })
+  }
   return libraryPromise
 }
 
@@ -148,8 +151,15 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
           })
         })
       })
-    }).catch(error => console.warn('[chart]', error))
-    return () => { closed = true; for (const timer of subscriptions.values()) clearInterval(timer); widget.current?.remove(); widget.current = null }
+    }).catch(error => {
+      if (!closed) console.warn('[chart]', error)
+    })
+    return () => {
+      closed = true
+      for (const timer of subscriptions.values()) clearInterval(timer)
+      try { widget.current?.remove() } catch { /* widget may already be disposed */ }
+      widget.current = null
+    }
   }, [network, pool, base, symbol, theme, measure, multiplier])
 
   useEffect(() => {

@@ -5,6 +5,7 @@ import { useGroupRef } from 'react-resizable-panels'
 import { Amplify } from 'aws-amplify'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { OperatorLogin } from './operator-login'
+import { ErrorBoundary } from './error-boundary'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
@@ -531,9 +532,11 @@ function SignedInDesk({ signOut }: { signOut: () => void }) {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
-    const endSession = () => { clearNotificationHistory(); signOut() }
-    return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
-  }}</OperatorLogin> :
-    <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
+  <ErrorBoundary>
+    {configured ? <OperatorLogin guest={signIn => <Notifications><Dashboard authenticated={false} onAuth={signIn}/></Notifications>}>{signOut => {
+      const endSession = () => { clearNotificationHistory(); signOut() }
+      return <Notifications><SignedInDesk signOut={endSession}/></Notifications>
+    }}</OperatorLogin> :
+      <main className="shell offline"><Brand/><h1>Robinhood Chain</h1><p>Connect the Desk API to load status.</p></main>}
+  </ErrorBoundary>
 </StrictMode>)
