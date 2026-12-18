@@ -24,6 +24,10 @@ export const chains = [
 export type Chain = (typeof chains)[number]
 export type Measure = 'cap' | 'price'
 
+function positive(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
 export function chainImage(id: string) {
   return chains.find(item => item.id === id)?.image
 }

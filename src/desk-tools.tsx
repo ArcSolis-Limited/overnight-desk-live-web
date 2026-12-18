@@ -4,6 +4,7 @@ import { Button, ResizableCard, Input, Label, Switch } from './ui'
 
 import { capMultiplier, type Chain, type Measure } from './markets'
 import { CoinIcon } from './terminal-controls'
+import { TradingViewChart } from './tradingview-chart'
 import { compactUSD, price, time, type Pool, type Trade, formatPoolAge, deriveFeeFromName, formatFeeBps } from './workspace'
 
 export type Risk = { sizeBps: number | null; liquidityUsd: number; takeProfitBps: number; paused: boolean; revision: string;
@@ -260,7 +261,9 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
       </div>
     </div>
-    {ready ? <div ref={host} className="pool-chart" aria-label={label + ' candlestick and volume chart'}/> :
+    {pool ? <TradingViewChart key={chain.id + ':' + pool.pool} network={chain.id} pool={pool.pool}
+      base={pool.baseToken?.address} symbol={pool.symbol || pool.name} theme={theme} measure={chartMeasure}
+      multiplier={multiplier} interval={interval} onInterval={setInterval}/> :
       <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : selected ? 'Market data for the selected pool is unavailable.' : 'Waiting for pools on ' + chain.label + '.'}</p>}
   </ResizableCard>
 }

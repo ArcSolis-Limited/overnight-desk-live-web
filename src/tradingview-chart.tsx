@@ -1,0 +1,133 @@
+import { useEffect, useRef } from 'react'
+import { marketData } from './market-feed'
+import type { Candle, MarketNetwork } from './market-data'
+
+type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number }
+type Widget = { remove: () => void; onChartReady: (callback: () => void) => void;
+  subscribe: (event: string, callback: () => void) => void; save: () => Promise<object>;
+  activeChart: () => { setResolution: (value: string, callback?: () => void) => void;
+    onIntervalChanged: () => { subscribe: (context: null, callback: (value: string) => void) => void } } }
+type TradingViewGlobal = { widget: new (options: Record<string, unknown>) => Widget }
+declare global { interface Window { TradingView?: TradingViewGlobal } }
+
+let libraryPromise: Promise<void> | undefined
+function loadLibrary() {
+  if (window.TradingView) return Promise.resolve()
+  libraryPromise ??= new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = '/charting_library/charting_library.standalone.js'
+    script.onload = () => resolve()
+    script.onerror = () => { libraryPromise = undefined; reject(new Error('TradingView library failed to load')) }
+    document.head.appendChild(script)
+  })
+  return libraryPromise
+}
+
+const resolutions = ['1', '5', '15', '30', '60']
+function bar([time, open, high, low, close, volume]: Candle, multiplier: number): Bar {
+  return { time: time * 1000, open: open * multiplier, high: high * multiplier,
+    low: low * multiplier, close: close * multiplier, volume }
+}
+
+export function TradingViewChart({ network, pool, base, symbol, theme, measure, multiplier, interval, onInterval }: {
+  network: MarketNetwork; pool: string; base?: string; symbol: string; theme: 'light' | 'dark';
+  measure: 'price' | 'cap'; multiplier: number; interval: number; onInterval: (value: 1 | 5 | 15 | 30 | 60) => void
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const widget = useRef<Widget | null>(null)
+  const intervalRef = useRef(interval)
+  const onIntervalRef = useRef(onInterval)
+  onIntervalRef.current = onInterval
+
+  useEffect(() => {
+    if (!host.current) return
+    let closed = false
+    const subscriptions = new Map<string, ReturnType<typeof setInterval>>()
+    const ticker = `${network.toUpperCase()}:${pool.toLowerCase()}-${measure}`
+    const storageKey = `overnight-tradingview:${ticker}`
+    const lastHistory = new Map<string, number>()
+    const datafeed = {
+      onReady: (callback: (config: object) => void) => setTimeout(() => callback({ supported_resolutions: resolutions }), 0),
+      searchSymbols: (_input: string, _exchange: string, _type: string, callback: (results: unknown[]) => void) => setTimeout(() => callback([]), 0),
+      resolveSymbol: (name: string, resolve: (info: object) => void, error: (reason: string) => void) => setTimeout(() => {
+        if (name !== ticker) { error('unknown_symbol'); return }
+        resolve({ name: symbol, ticker, description: `${symbol} on ${network}`, type: 'crypto', session: '24x7',
+          exchange: network.toUpperCase(), listed_exchange: network.toUpperCase(), timezone: 'Etc/UTC',
+          format: 'price', pricescale: 100000000, minmov: 1, has_intraday: true,
+          intraday_multipliers: ['1', '5'], supported_resolutions: resolutions, volume_precision: 4,
+          data_status: 'streaming' })
+      }, 0),
+      getBars: async (_info: unknown, resolution: string, period: { to: number; countBack: number },
+        done: (bars: Bar[], meta: { noData: boolean }) => void, fail: (reason: string) => void) => {
+        try {
+          const native = resolution === '1' ? 1 : 5
+          const collected = new Map<number, Bar>()
+          let before = period.to
+          let exhausted = false
+          for (let page = 0; page < 12 && collected.size < period.countBack; page++) {
+            const result = await marketData.candles(network, pool, { base, resolution: native, before: before - 1 })
+            if (!result.data) throw new Error(result.issues.map(issue => issue.message).join(', ') || 'OHLCV unavailable')
+            const rows = result.data.candles.filter(candle => candle[0] < period.to && candle[0] < before)
+            if (!rows.length) { exhausted = true; break }
+            for (const candle of rows) collected.set(candle[0], bar(candle, multiplier))
+            const oldest = Math.min(...rows.map(row => row[0]))
+            if (oldest >= before) { exhausted = true; break }
+            before = oldest
+            if (rows.length < 96) { exhausted = true; break }
+          }
+          const bars = [...collected.values()].sort((a, b) => a.time - b.time)
+          if (bars.length) lastHistory.set(resolution, bars[bars.length - 1].time)
+          setTimeout(() => done(bars, { noData: exhausted }), 0)
+        } catch (cause) { setTimeout(() => fail(cause instanceof Error ? cause.message : 'OHLCV unavailable'), 0) }
+      },
+      subscribeBars: (_info: unknown, resolution: string, update: (bar: Bar) => void, guid: string) => {
+        const native = resolution === '1' ? 1 : 5
+        let latest = lastHistory.get(resolution) ?? 0
+        const poll = async () => {
+          const result = await marketData.candles(network, pool, { base, resolution: native })
+          const rows = result.data?.candles ?? []
+          for (const row of rows) if (row[0] * 1000 > latest) {
+            latest = row[0] * 1000
+            update(bar(row, multiplier))
+          }
+        }
+        void poll()
+        subscriptions.set(guid, setInterval(() => { void poll() }, native === 1 ? 30_000 : 60_000))
+      },
+      unsubscribeBars: (guid: string) => { clearInterval(subscriptions.get(guid)); subscriptions.delete(guid) },
+    }
+    void loadLibrary().then(() => {
+      if (closed || !host.current || !window.TradingView) return
+      let saved: object | undefined
+      try { saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') ?? undefined } catch { /* Private browsing may disable storage. */ }
+      widget.current = new window.TradingView.widget({ container: host.current, library_path: '/charting_library/',
+        datafeed, symbol: ticker, interval: String(intervalRef.current), locale: 'en', timezone: 'Etc/UTC',
+        autosize: true, theme: theme === 'dark' ? 'dark' : 'light', saved_data: saved, auto_save_delay: 5,
+        enabled_features: ['study_templates', 'save_chart_properties_to_local_storage'],
+        disabled_features: ['header_symbol_search', 'header_compare'],
+        overrides: { 'paneProperties.backgroundType': 'solid',
+          'paneProperties.background': theme === 'dark' ? '#15171a' : '#ffffff' } })
+      widget.current.onChartReady(() => {
+        widget.current?.activeChart().onIntervalChanged().subscribe(null, value => {
+          const parsed = Number(value)
+          if (parsed === 1 || parsed === 5 || parsed === 15 || parsed === 30 || parsed === 60) {
+            intervalRef.current = parsed
+            onIntervalRef.current(parsed)
+          }
+        })
+        widget.current?.subscribe('onAutoSaveNeeded', () => {
+          void widget.current?.save().then(state => {
+            try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Storage is optional. */ }
+          })
+        })
+      })
+    }).catch(error => console.warn('[chart]', error))
+    return () => { closed = true; for (const timer of subscriptions.values()) clearInterval(timer); widget.current?.remove(); widget.current = null }
+  }, [network, pool, base, symbol, theme, measure, multiplier])
+
+  useEffect(() => {
+    if (widget.current && interval !== intervalRef.current) widget.current.activeChart().setResolution(String(interval))
+    intervalRef.current = interval
+  }, [interval])
+  return <div ref={host} className="pool-chart tradingview-chart" aria-label={`${symbol} TradingView advanced chart`} />
+}
