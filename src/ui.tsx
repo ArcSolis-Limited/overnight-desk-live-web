@@ -181,3 +181,5 @@ export function Switch({ checked, onChange, disabled, label, id }: {
     <span className="switch-track" aria-hidden="true"><span className="switch-thumb"/></span>
   </button>
 }
+
+export { Separator } from './components/ui/separator'

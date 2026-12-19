@@ -98,10 +98,10 @@ tbody th{font-weight:600}tbody tr:hover{background:var(--hover)}
 .activity time{color:var(--muted);padding-top:2px}.activity p{margin:0 0 3px;white-space:pre-line;overflow-wrap:anywhere}
 .updates{flex-wrap:wrap;font-size:.72rem;color:var(--muted);margin:0}.updates b{font-weight:550;color:var(--text)}
 .updates a{color:var(--muted);text-decoration:none}.updates a:hover{text-decoration:underline}
-.pulse-heart{display:inline-block;width:10px;height:10px;background:var(--accent);transform:rotate(-45deg);animation:pulse 1.2s ease-in-out infinite;margin-right:4px}
-.pulse-heart::before,.pulse-heart::after{content:'';position:absolute;width:10px;height:10px;background:var(--accent);border-radius:50%}
-.pulse-heart::before{top:-5px;left:0}.pulse-heart::after{top:0;left:5px}
-@keyframes pulse{0%,100%{transform:rotate(-45deg) scale(1)}50%{transform:rotate(-45deg) scale(1.15)}}
+.pulse-heart{display:inline-block;width:7px;height:7px;background:var(--accent);transform:rotate(-45deg);animation:pulse 1.2s ease-in-out infinite;margin-right:3px;position:relative}
+.pulse-heart::before,.pulse-heart::after{content:'';position:absolute;width:7px;height:7px;background:var(--accent);border-radius:50%}
+.pulse-heart::before{top:-3.5px;left:0}.pulse-heart::after{top:0;left:3.5px}
+@keyframes pulse{0%,100%{transform:rotate(-45deg) scale(1)}50%{transform:rotate(-45deg) scale(1.2)}}
 .position-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 11px;padding:8px 0;border-block:1px solid var(--line)}
 .position-strip dt,.rail-signer span{font-size:.74rem;color:var(--muted)}.position-strip dd{font-weight:650;font-size:.82rem;margin:3px 0 0;overflow-wrap:anywhere}
 .segments{display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:8px;margin:0 0 9px}

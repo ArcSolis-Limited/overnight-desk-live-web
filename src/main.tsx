@@ -10,7 +10,7 @@ import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'r
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import {AccountMenu, AccountPage} from './account'
-import { ThemeSwitcher, type ThemePreference } from './ui'
+import { ThemeSwitcher, type ThemePreference, Separator } from './ui'
 import { PoolChart, RiskPanel, WorkerCard, type ChartData, type Limits, type Risk, type WorkerControl } from './desk-tools'
 
 import { ExecutionTicket, TradePanel, time, readPreference, writePreference,
@@ -491,6 +491,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
     <DeskFooter portfolio={portfolio} tone={tone} details={[...new Set(serviceDetails)]}
       withdrawal={withdrawal}
       appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={disconnected ? 'Disconnected' : tone === 'degraded' ? 'Degraded' : authenticated ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Charting provided by <a href="https://tradingview.com" target="_blank" rel="noopener noreferrer">TradingView</a></span>
+            <Separator orientation="vertical" className="h-3 mx-1"/>
             <span className="heartbeat"><span className="pulse-heart" aria-hidden="true"/> <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}/>
   </div>
