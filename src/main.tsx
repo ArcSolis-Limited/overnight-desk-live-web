@@ -491,7 +491,7 @@ function Dashboard({ authenticated, onAuth, portfolio, withdrawal }: {
     <DeskFooter portfolio={portfolio} tone={tone} details={[...new Set(serviceDetails)]}
       withdrawal={withdrawal}
       appearance={<DeskAppearance key={theme} theme={theme} resetLayout={() => resetDeskLayout(columnGroup, rowGroup)}/>} status={disconnected ? 'Disconnected' : tone === 'degraded' ? 'Degraded' : authenticated ? status : 'Public market data'} telemetry={isRobinhood && data && <div className="updates"><span>Charting provided by <a href="https://tradingview.com" target="_blank" rel="noopener noreferrer">TradingView</a></span>
-            <Separator orientation="vertical" className="h-3 mx-2"/>
+            <Separator orientation="vertical" className="footer-telemetry-separator"/>
             <span className="heartbeat"><span className="pulse-heart" aria-hidden="true"/> <b>{time(data.updatedAt)}</b></span>
             <span>Market data <b>{time(data.marketAt)}</b></span><span>Telegram queue <b>{data.telegram.queued}</b></span></div>}/>
   </div>

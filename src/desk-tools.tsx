@@ -247,15 +247,6 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
       </div>
       {pool && <PoolInfoPanel pool={pool}/>}
       <div className="chart-actions">
-        <div className="chart-segments" role="group" aria-label="Candle interval">
-          {([1, 5, 15, 30, 60] as const).map(minutes => <Button key={minutes} aria-pressed={minutes === interval} onClick={() => setInterval(minutes)}>
-            {minutes === 60 ? '1h' : minutes + 'm'}</Button>)}
-        </div>
-        <div className="chart-segments" role="group" aria-label="Market display"
-          title={measure === 'cap' ? 'Historical market cap estimated using current circulating supply, where available' : 'Token price in USD'}>
-          <Button aria-pressed={measure === 'price'} onClick={() => setMeasure('price')}>Price</Button>
-          <Button aria-pressed={measure === 'cap'} onClick={() => setMeasure('cap')}>Market cap</Button>
-        </div>
         <Button type="button" className="chart-trades-toggle" aria-pressed={showTrades} onClick={() => setShowTrades(value => !value)}
           title="Show recent market buys and sells on the chart">Trades</Button>
         <Button type="button" className="chart-refresh" aria-label="Refresh market data" title="Refresh market data" onClick={refresh}>↻</Button>
@@ -263,6 +254,7 @@ export function PoolChart({ pools, selected, choose, charts, theme, measure, set
     </div>
     {pool ? <TradingViewChart key={chain.id + ':' + pool.pool} network={chain.id} pool={pool.pool}
       base={pool.baseToken?.address} symbol={pool.symbol || pool.name} theme={theme} measure={chartMeasure}
+      selectedMeasure={measure} onMeasure={setMeasure} marketCapAvailable={capMultiplier(pool) !== null}
       multiplier={multiplier} interval={interval} onInterval={setInterval}
       cachedCandles={data?.candles} cachedResolution={interval === 1 ? 1 : 5}/> :
       <p className="chart-empty" role="status">{pool ? 'Waiting for candles for this pool.' : selected ? 'Market data for the selected pool is unavailable.' : 'Waiting for pools on ' + chain.label + '.'}</p>}

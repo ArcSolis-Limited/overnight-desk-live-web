@@ -4,6 +4,7 @@ import type { Candle, MarketNetwork } from './market-data'
 
 type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number }
 type Widget = { remove: () => void; onChartReady: (callback: () => void) => void; resetCache: () => void;
+  headerReady: () => Promise<void>; createButton: (options: { align: 'left'; useTradingViewStyle: false }) => HTMLElement;
   subscribe: (event: string, callback: () => void) => void; save: () => Promise<object>;
   activeChart: () => { setResolution: (value: string, callback?: () => void) => void;
     resetData: () => void;
@@ -33,9 +34,10 @@ function bar([time, open, high, low, close, volume]: Candle, multiplier: number)
     low: low * multiplier, close: close * multiplier, volume }
 }
 
-export function TradingViewChart({ network, pool, base, symbol, theme, measure, multiplier, interval, onInterval, cachedCandles, cachedResolution }: {
+export function TradingViewChart({ network, pool, base, symbol, theme, measure, selectedMeasure, onMeasure, marketCapAvailable, multiplier, interval, onInterval, cachedCandles, cachedResolution }: {
   network: MarketNetwork; pool: string; base?: string; symbol: string; theme: 'light' | 'dark';
   measure: 'price' | 'cap'; multiplier: number; interval: number; onInterval: (value: 1 | 5 | 15 | 30 | 60) => void;
+  selectedMeasure: 'price' | 'cap'; onMeasure: (value: 'price' | 'cap') => void; marketCapAvailable: boolean
   cachedCandles?: Candle[]; cachedResolution: 1 | 5
 }) {
   const host = useRef<HTMLDivElement>(null)
@@ -43,6 +45,21 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
   const intervalRef = useRef(interval)
   const onIntervalRef = useRef(onInterval)
   onIntervalRef.current = onInterval
+  const measureRef = useRef({ selectedMeasure, onMeasure, marketCapAvailable })
+  measureRef.current = { selectedMeasure, onMeasure, marketCapAvailable }
+  const toolbarButton = useRef<HTMLElement | null>(null)
+  const updateMeasureButton = () => {
+    const button = toolbarButton.current
+    if (!button) return
+    const { selectedMeasure, marketCapAvailable } = measureRef.current
+    for (const choice of button.querySelectorAll<HTMLButtonElement>('[data-measure]')) {
+      const active = choice.dataset.measure === selectedMeasure
+      choice.style.color = active ? '#5271ff' : 'inherit'
+      choice.setAttribute('aria-pressed', String(active))
+    }
+    button.title = marketCapAvailable ? 'Switch between Price and Market Cap (USD)' : 'Market cap unavailable for this pool. Chart shows price.'
+  }
+  useEffect(updateMeasureButton, [selectedMeasure, marketCapAvailable])
   const cacheRef = useRef({ candles: cachedCandles, resolution: cachedResolution })
   cacheRef.current = { candles: cachedCandles, resolution: cachedResolution }
   const cacheLoaded = useRef(Boolean(cachedCandles?.length))
@@ -131,13 +148,35 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
       widget.current = new window.TradingView.widget({ container: host.current, library_path: '/charting_library/',
         datafeed, symbol: ticker, interval: String(intervalRef.current), locale: 'en', timezone: 'Etc/UTC',
         autosize: true, theme: theme === 'dark' ? 'dark' : 'light', saved_data: saved, auto_save_delay: 5,
-        enabled_features: ['study_templates', 'save_chart_properties_to_local_storage'],
+        favorites: { intervals: resolutions },
+        enabled_features: ['study_templates', 'save_chart_properties_to_local_storage', 'items_favoriting'],
         disabled_features: ['header_symbol_search', 'header_compare'],
         overrides: { 'paneProperties.backgroundType': 'solid',
           'paneProperties.background': theme === 'dark' ? '#15171a' : '#ffffff' } })
-      widget.current.onChartReady(() => {
+      const chartWidget = widget.current
+      void chartWidget.headerReady().then(() => {
+        if (closed || widget.current !== chartWidget) return
+        const button = chartWidget.createButton({ align: 'left', useTradingViewStyle: false })
+        toolbarButton.current = button
+        button.setAttribute('aria-label', 'Price / MCap')
+        button.setAttribute('role', 'group')
+        button.style.whiteSpace = 'nowrap'
+        const doc = button.ownerDocument
+        const choice = (value: 'price' | 'cap', label: string) => {
+          const control = doc.createElement('button')
+          control.type = 'button'
+          control.dataset.measure = value
+          control.textContent = label
+          control.style.cssText = 'background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;'
+          control.addEventListener('click', () => measureRef.current.onMeasure(value))
+          return control
+        }
+        button.replaceChildren(choice('price', 'Price'), doc.createTextNode(' / '), choice('cap', 'MCap'))
+        updateMeasureButton()
+      }).catch(error => { if (!closed) console.warn('[chart] toolbar unavailable', error) })
+      chartWidget.onChartReady(() => {
         const w = widget.current
-        if (!w) return
+        if (closed || w !== chartWidget) return
         if (!cacheLoaded.current && cacheRef.current.candles?.length) {
           cacheLoaded.current = true
           try {
@@ -165,6 +204,7 @@ export function TradingViewChart({ network, pool, base, symbol, theme, measure, 
     })
     return () => {
       closed = true
+      toolbarButton.current = null
       for (const timer of subscriptions.values()) clearInterval(timer)
       try { widget.current?.remove() } catch { /* widget may already be disposed */ }
       widget.current = null
